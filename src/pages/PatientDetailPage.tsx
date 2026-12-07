@@ -53,6 +53,7 @@ import {
   useAddAssignment,
   useStopAssignment,
   useUpdateDose,
+  useUpdateAssignmentNote,
   useSupplyMedicationMulti,
   useDeleteSupplyRecord,
   useUpdateSupplyRecord,
@@ -76,6 +77,7 @@ import {
 import {
   StopAssignmentDialog,
   EditSupplyDialog,
+  EditAssignmentNoteDialog,
   DeleteSupplyDialog,
 } from "@/components/patient/patient-dialogs-extra";
 import { MergeDialog } from "@/components/patient/merge-dialog";
@@ -149,6 +151,7 @@ export default function PatientDetailPage() {
   const addAssignment = useAddAssignment(id);
   const stopAssignment = useStopAssignment(id);
   const updateDoseMut = useUpdateDose(id);
+  const updateNoteMut = useUpdateAssignmentNote(id);
   const supplyMut = useSupplyMedicationMulti(id);
   const deleteSupplyMut = useDeleteSupplyRecord(id);
   const bulkDeleteSupplyMut = useBulkDeleteSupplyRecords(id);
@@ -162,6 +165,7 @@ export default function PatientDetailPage() {
   const [openAddAssignment, setOpenAddAssignment] = useState(false);
   const [openSupply, setOpenSupply] = useState<string | null>(null);
   const [openUpdateDose, setOpenUpdateDose] = useState<string | null>(null);
+  const [openEditNote, setOpenEditNote] = useState<string | null>(null);
   const [openDecline, setOpenDecline] = useState<string | null>(null);
   const [openStopAssign, setOpenStopAssign] = useState<string | null>(null);
   const [editSupplyRecord, setEditSupplyRecord] = useState<{ id: string; assignment_id: string; dos: string; kuantiti: number; tempoh_dibekal: string | null; catatan_bekalan: string | null; } | null>(null);
@@ -204,6 +208,7 @@ export default function PatientDetailPage() {
     const latestDose = latestDosMap?.get(assignment.id) || assignment.dos || null;
     return latestDose !== assignment.dos ? { ...assignment, dos: latestDose } : assignment;
   }, [assignments, openUpdateDose, latestDosMap]);
+  const editNoteAssignment = useMemo(() => assignments.find((a) => a.id === openEditNote) ?? null, [assignments, openEditNote]);
 
   const startEdit = () => { if (!patient) return; setEditData({ nama: patient.nama, nombor_kad_pengenalan: patient.nombor_kad_pengenalan, nombor_pendaftaran_hospital: patient.nombor_pendaftaran_hospital, dokumen_lain: patient.dokumen_lain, nombor_telefon: patient.nombor_telefon, alamat: patient.alamat, catatan: patient.catatan }); setEditMode(true); };
   const cancelEdit = () => { setEditMode(false); setEditData({}); };
@@ -387,7 +392,7 @@ export default function PatientDetailPage() {
       <div><FoldableCard title={<span className="flex flex-wrap items-center gap-2"><Pill className="w-4 h-4 flex-shrink-0" style={{ color: "#1877f2" }} /> <span>Item Didaftarkan</span><Badge variant="green" className="text-2xs">{stats.active} aktif</Badge>{stats.inactive > 0 && <Badge variant="slate" className="text-2xs">{stats.inactive} tamat</Badge>}</span>}
         headerExtra={canAssign && patient.aktif ? <Button size="sm" onClick={() => setOpenAddAssignment(true)} style={{ background: "linear-gradient(135deg, #1877f2, #0d5bd4)" }} title="Tambah item baharu untuk pesakit"><Plus className="w-3.5 h-3.5" /> Tambah Item</Button> : null}>
         {assignments.length === 0 ? <div className="flex flex-col items-center justify-center py-12 gap-2" style={{ color: "var(--text-muted)" }}><Pill className="w-10 h-10 opacity-40" /><p className="text-sm font-medium" style={{ color: "var(--text-secondary)" }}>Tiada item didaftarkan</p>{canAssign && patient.aktif && <p className="text-xs">Klik "Tambah Item" untuk mula.</p>}</div> : <>
-          <div className="divide-y divide-[#f0f2f5]">{pagedAssignments.map((a) => <AssignmentItem key={a.id} assignment={a} expanded={expandedAssignment === a.id} onToggle={() => setExpandedAssignment(expandedAssignment === a.id ? null : a.id)} onSupply={() => setOpenSupply(a.id)} onUpdateDose={() => setOpenUpdateDose(a.id)} onStop={() => setOpenStopAssign(a.id)} onDecline={() => setOpenDecline(a.id)} onDeleteDeclination={(id) => setDeleteDeclinationId({ id, assignmentId: a.id })} onEditSupply={(s) => setEditSupplyRecord(s)}           onDeleteSupply={(idOrIds) => {
+          <div className="divide-y divide-[#f0f2f5]">{pagedAssignments.map((a) => <AssignmentItem key={a.id} assignment={a} expanded={expandedAssignment === a.id} onToggle={() => setExpandedAssignment(expandedAssignment === a.id ? null : a.id)} onSupply={() => setOpenSupply(a.id)} onUpdateDose={() => setOpenUpdateDose(a.id)} onEditNote={() => setOpenEditNote(a.id)} onStop={() => setOpenStopAssign(a.id)} onDecline={() => setOpenDecline(a.id)} onDeleteDeclination={(id) => setDeleteDeclinationId({ id, assignmentId: a.id })} onEditSupply={(s) => setEditSupplyRecord(s)}           onDeleteSupply={(idOrIds) => {
                                 const ids = Array.isArray(idOrIds) ? idOrIds : [idOrIds];
                                 if (ids.length === 1) {
                                   setDeleteSupplyId({ id: ids[0], assignmentId: a.id });
@@ -404,6 +409,7 @@ export default function PatientDetailPage() {
       <AddAssignmentDialog open={openAddAssignment} onOpenChange={setOpenAddAssignment} activeItemIds={activeItemIds} onSubmit={(data) => addAssignment.mutate(data, { onSuccess: () => setOpenAddAssignment(false) })} isPending={addAssignment.isPending} formsMap={formsMap} />
       {supplyAssignment && <SupplyDialog open={!!openSupply} onOpenChange={(o) => !o && setOpenSupply(null)} assignment={supplyAssignment} formsMap={formsMap} onSubmit={(data) => { if (!guardActiveAssignment(supplyAssignment.id, "Bekalan")) return; supplyMut.mutate({ ...data, assignmentId: supplyAssignment.id, itemId: supplyAssignment.item_id }, { onSuccess: () => setOpenSupply(null) }); }} isPending={supplyMut.isPending} />}
       {updateDoseAssignment && <UpdateDoseDialog open={!!openUpdateDose} onOpenChange={(o) => !o && setOpenUpdateDose(null)} currentDose={updateDoseAssignment.dos} onSubmit={(data) => { if (!guardActiveAssignment(updateDoseAssignment.id, "Kemaskini dos")) return; updateDoseMut.mutate({ ...data, assignmentId: updateDoseAssignment.id }, { onSuccess: () => setOpenUpdateDose(null) }); }} isPending={updateDoseMut.isPending} />}
+      {editNoteAssignment && <EditAssignmentNoteDialog open={!!openEditNote} onOpenChange={(o) => !o && setOpenEditNote(null)} currentNote={editNoteAssignment.catatan_penggunaan} itemName={getItemDisplayName(editNoteAssignment.item)} onSubmit={(catatan) => { if (!guardActiveAssignment(editNoteAssignment.id, "Kemaskini catatan")) return; updateNoteMut.mutate({ assignmentId: editNoteAssignment.id, catatan }, { onSuccess: () => setOpenEditNote(null) }); }} isPending={updateNoteMut.isPending} />}
       <StopAssignmentDialog open={!!openStopAssign} onOpenChange={(o) => !o && setOpenStopAssign(null)} onSubmit={(sebab) => { const id = openStopAssign; if (!id || !guardActiveAssignment(id, "Tamatkan tugasan")) return; stopAssignment.mutate({ assignmentId: id, sebab }, { onSuccess: () => setOpenStopAssign(null) }); }} isPending={stopAssignment.isPending} />
       <EditSupplyDialog supply={editSupplyRecord} onClose={() => setEditSupplyRecord(null)} onSubmit={(data) => { const rec = editSupplyRecord; if (!rec || !guardActiveAssignment(rec.assignment_id, "Kemaskini bekalan")) return; updateSupplyMut.mutate({ ...data, assignmentId: rec.assignment_id }, { onSuccess: () => setEditSupplyRecord(null) }); }} isPending={updateSupplyMut.isPending} />
       <DeleteSupplyDialog target={deleteSupplyId} onClose={() => setDeleteSupplyId(null)} onConfirm={() => { const t = deleteSupplyId; if (!t || !guardActiveAssignment(t.assignmentId, "Padam bekalan")) return; deleteSupplyMut.mutate({ supplyId: t.id, assignmentId: t.assignmentId }, { onSuccess: () => setDeleteSupplyId(null) }); }} isPending={deleteSupplyMut.isPending} />

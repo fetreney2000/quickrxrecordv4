@@ -938,6 +938,39 @@ export function useUpdateDose(patientId: string | undefined) {
   });
 }
 
+export function useUpdateAssignmentNote(patientId: string | undefined) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({
+      assignmentId,
+      catatan,
+    }: {
+      assignmentId: string;
+      catatan: string;
+    }) => {
+      const { data, error } = await supabase
+        .from("patient_item_assignments")
+        .update({ catatan_penggunaan: catatan.trim() || null })
+        .eq("id", assignmentId)
+        .eq("aktif", true)
+        .select("id")
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) {
+        throw new Error("Tugasan telah ditamatkan atau tidak dijumpai.");
+      }
+    },
+    onSuccess: () => {
+      toast.success("Catatan dikemaskini.");
+      queryClient.invalidateQueries({ queryKey: ["assignments", patientId] });
+    },
+    onError: (err: any) => {
+      toast.error(err?.message || "Gagal mengemaskini catatan.");
+    },
+  });
+}
+
 export function useSupplyMedicationMulti(patientId: string | undefined) {
   const queryClient = useQueryClient();
   const { profile } = useAuth();

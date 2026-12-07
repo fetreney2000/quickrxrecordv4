@@ -129,6 +129,112 @@ export function StopAssignmentDialog({
   );
 }
 
+// Edit Assignment Note Dialog
+export function EditAssignmentNoteDialog({
+  open,
+  onOpenChange,
+  currentNote,
+  itemName,
+  onSubmit,
+  isPending,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  currentNote: string | null;
+  itemName: string;
+  onSubmit: (catatan: string) => void;
+  isPending: boolean;
+}) {
+  const [catatan, setCatatan] = useState("");
+  useEffect(() => {
+    if (open) setCatatan(currentNote ?? "");
+  }, [open, currentNote]);
+  const isSame = catatan.trim() === (currentNote ?? "").trim();
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <div className="flex items-center gap-3">
+            <div
+              className="w-10 h-10 rounded-xl flex items-center justify-center text-white"
+              style={{
+                background: "linear-gradient(135deg, #1877f2, #0d5bd4)",
+                boxShadow: "0 4px 12px rgba(24,119,242,0.3)",
+              }}
+            >
+              <Edit className="w-5 h-5" />
+            </div>
+            <div>
+              <DialogTitle>Kemaskini Catatan</DialogTitle>
+            </div>
+          </div>
+        </DialogHeader>
+        <div className="my-4 space-y-3">
+          <div
+            className="rounded-xl px-3 py-2.5"
+            style={{
+              background: "rgba(24,119,242,0.06)",
+              border: "1px solid rgba(24,119,242,0.16)",
+            }}
+          >
+            <p
+              className="text-2xs font-semibold uppercase tracking-wide"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              Item
+            </p>
+            <p className="text-sm font-bold mt-0.5" style={{ color: "#1877f2" }}>
+              {itemName || "—"}
+            </p>
+          </div>
+          <div>
+            <Label style={labelStyle} htmlFor="assignment-catatan">
+              Catatan Penggunaan
+            </Label>
+            <textarea
+              id="assignment-catatan"
+              value={catatan}
+              maxLength={500}
+              rows={4}
+              onChange={(e) => setCatatan(e.target.value)}
+              placeholder="Catatan mengenai penggunaan item oleh pesakit..."
+              style={{
+                ...inputBaseStyle,
+                height: "auto",
+                minHeight: 90,
+                padding: "10px 12px",
+                resize: "vertical",
+              }}
+            />
+            <p className="text-2xs mt-1" style={{ color: "var(--text-muted)" }}>
+              Kosongkan medan untuk memadam catatan.
+            </p>
+          </div>
+        </div>
+        <DialogFooter>
+          <Button
+            variant="outline"
+            onClick={() => onOpenChange(false)}
+            disabled={isPending}
+            title="Batal kemaskini catatan"
+          >
+            Batal
+          </Button>
+          <Button
+            onClick={() => onSubmit(catatan.trim())}
+            disabled={isSame || isPending}
+            title="Simpan catatan"
+          >
+            {isPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            Simpan
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 // Edit Supply Record Dialog
 export function EditSupplyDialog({
   supply,

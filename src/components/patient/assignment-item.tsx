@@ -36,6 +36,7 @@ interface AssignmentItemProps {
   onToggle: () => void;
   onSupply: () => void;
   onUpdateDose: () => void;
+  onEditNote: () => void;
   onStop: () => void;
   onDecline: () => void;
   onDeleteDeclination: (id: string) => void;
@@ -152,7 +153,7 @@ function groupSupplyRecords(rows: SupplyActivityRow[]): SupplyActivityRow[] {
   return result;
 }
 
-export function AssignmentItem({ assignment, expanded, onToggle, onSupply, onUpdateDose, onStop, onDecline, onDeleteDeclination, onEditSupply, onDeleteSupply, canSupply, canAssign, formsMap, lastActivityAge }: AssignmentItemProps) {
+export function AssignmentItem({ assignment, expanded, onToggle, onSupply, onUpdateDose, onEditNote, onStop, onDecline, onDeleteDeclination, onEditSupply, onDeleteSupply, canSupply, canAssign, formsMap, lastActivityAge }: AssignmentItemProps) {
   const navigate = useNavigate();
   const { profile } = useAuth();
   // LOW-5: pemadaman penolakan dikhaskan untuk Pentadbir (pelayan 048
@@ -281,7 +282,20 @@ export function AssignmentItem({ assignment, expanded, onToggle, onSupply, onUpd
               </div>
             )}
           </div>
-          {assignment.catatan_penggunaan && <p className="text-xs mt-1 italic" style={{ color: "var(--text-secondary)" }}>{assignment.catatan_penggunaan}</p>}
+          {assignment.catatan_penggunaan ? (
+            <p className="text-xs mt-1 italic flex items-start gap-1" style={{ color: "var(--text-secondary)" }}>
+              <span className="min-w-0 break-words">{assignment.catatan_penggunaan}</span>
+              {canAssign && assignment.aktif && (
+                <button type="button" title="Edit catatan penggunaan" onClick={(e) => { e.stopPropagation(); onEditNote(); }} className="flex-shrink-0 mt-0.5 hover:opacity-70" style={{ color: "#1877f2" }} aria-label="Edit catatan penggunaan">
+                  <Edit className="w-3 h-3" />
+                </button>
+              )}
+            </p>
+          ) : canAssign && assignment.aktif ? (
+            <button type="button" title="Tambah catatan penggunaan" onClick={(e) => { e.stopPropagation(); onEditNote(); }} className="text-xs mt-1 flex items-center gap-1 hover:opacity-70" style={{ color: "#1877f2" }}>
+              <Edit className="w-3 h-3" /> Tambah catatan
+            </button>
+          ) : null}
           {assignment.sebab_tamat && <p className="text-xs mt-1 italic" style={{ color: "var(--text-muted)" }}>Sebab tamat: {assignment.sebab_tamat}</p>}
           <button type="button" title="Tunjuk/sembunyi sejarah" onClick={onToggle} className="mt-1.5 text-xs font-semibold flex items-center gap-1" style={{ color: "#1877f2" }}>
             {expanded ? "Sembunyikan sejarah" : "Lihat sejarah"}

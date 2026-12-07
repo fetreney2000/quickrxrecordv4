@@ -410,6 +410,17 @@ type TabKey = "inventory" | "transactions" | "expiry" | "low-stock" | "annual-us
 
 const MALAY_MONTHS = ["Januari", "Februari", "Mac", "April", "Mei", "Jun", "Julai", "Ogos", "September", "Oktober", "November", "Disember"];
 
+/**
+ * #1: had liputan laporan transaksi — RPC dan sandaran mengehadkan kepada
+ * 500 rekod terkini. Notis pemotongan dipaparkan apabila had dicapai supaya
+ * keputusan tidak dibuat atas data terpotong senyap.
+ */
+const TX_REPORT_LIMIT = 500;
+const TX_DISPLAY_LIMIT = 100;
+
+/** Senarai tempoh luput dibenarkan (digunakan pengesahan URL + select). */
+const ALLOWED_EXPIRY_DAYS = [7, 14, 30, 60, 90, 180];
+
 export default function ReportPage() {
   const [searchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState<TabKey>("inventory");
@@ -421,7 +432,13 @@ export default function ReportPage() {
   const showTodayTransactions = searchParams.get("tab") === "transactions" && searchParams.get("date") === "today";
   const showExpiry = searchParams.get("tab") === "expiry";
   const showLowStock = searchParams.get("tab") === "low-stock";
-  const initialExpiryDays = Number(searchParams.get("days")) || 30;
+  // #6: sahkan parameter URL — nilai di luar senarai (cth ?days=9999)
+  // sebelum ini melepasi select tetap lalu memaparkan pilihan kosong dan
+  // mencetus pertanyaan 9999 hari.
+  const parsedExpiryDays = Number(searchParams.get("days"));
+  const initialExpiryDays = ALLOWED_EXPIRY_DAYS.includes(parsedExpiryDays)
+    ? parsedExpiryDays
+    : 30;
   const [dateFrom, setDateFrom] = useState(showTodayTransactions ? today : "");
   const [dateTo, setDateTo] = useState(showTodayTransactions ? today : "");
   const [expiryDays, setExpiryDays] = useState(initialExpiryDays);
@@ -476,7 +493,9 @@ export default function ReportPage() {
           "id, kod_item, nama_item, nama_dagangan, kekuatan, kuota, id_bentuk, aktif, item_batches(id, kuantiti, tarikh_luput, dilupuskan)"
         )
         .eq("aktif", true)
-        .order("nama_item");
+        .order("nama_item")
+        // #3: had keselamatan laluan sandaran (laluan RPC tidak terjejas).
+        .limit(2000);
       if (error) throw error;
       const formIds = [...new Set((data ?? []).map((item: any) => item.id_bentuk).filter(Boolean))];
       const formMap = new Map<string, string>();
@@ -497,7 +516,7 @@ export default function ReportPage() {
       const dateToISO = dateTo ? getKLDayEndISO(dateTo) : null;
       const { data: rpcData, error: rpcErr } = await supabase.rpc(
         "get_report_transactions",
-        { p_date_from: dateFromISO, p_date_to: dateToISO, p_limit: 500 }
+        { p_date_from: dateFromISO, p_date_to: dateToISO, p_limit: TX_REPORT_LIMIT }
       );
       if (!rpcErr) {
         return (rpcData ?? []).map((r: any) => ({
@@ -530,7 +549,7 @@ export default function ReportPage() {
         .is("voided_at", null)
         .gte("tarikh_dibekal", dateFrom ? getKLDayStartISO(dateFrom) : "1900-01-01T00:00:00.000Z")
         .lt("tarikh_dibekal", dateTo ? getKLDayEndISO(dateTo) : "9999-12-31T23:59:59.999Z")
-        .limit(500);
+        .limit(TX_REPORT_LIMIT);
       if (error) throw error;
       const formIds = [...new Set((data ?? []).map((record: any) => record.assignment?.item?.id_bentuk).filter(Boolean))];
       const formMap = new Map<string, string>();
@@ -642,14 +661,19 @@ export default function ReportPage() {
           .from("items")
           // LOW-4: tarikh_luput diperlukan untuk mengecualikan kelompok luput
           // daripada baki (selari dengan get_report_low_stock 042).
+          // #3: had keselamatan laluan sandaran (laluan RPC tidak terjejas).
           .select("id, kod_item, nama_item, kekuatan, id_bentuk, item_batches(kuantiti, tarikh_luput, dilupuskan)")
-          .eq("aktif", true),
+          .eq("aktif", true)
+          .limit(2000),
         supabase
           .from("supply_records")
           .select("kuantiti, assignment:patient_item_assignments!inner(item_id)")
           .is("voided_at", null)
           .gte("tarikh_dibekal", getKLDayStartISO(usageStart))
-          .lt("tarikh_dibekal", getKLDayStartISO(usageEnd)),
+          .lt("tarikh_dibekal", getKLDayStartISO(usageEnd))
+          // #3: tetingkap 84 hari boleh mengandungi ribuan baris di klinik
+          // sibuk — hadkan sebagai pengadang sandaran.
+          .limit(5000),
       ]);
       if (itemsResult.error) throw itemsResult.error;
       if (usageResult.error) throw usageResult.error;
@@ -691,11 +715,15 @@ export default function ReportPage() {
   const { data: allItems = [] } = useQuery({
     queryKey: ["report-all-items"],
     queryFn: async () => {
+      // #2: had keselamatan kombobox — tanpa had, katalog besar memuat
+      // ribuan pilihan ke memori. Notis pemotongan dipaparkan oleh tab
+      // apabila had dicapai.
       const { data, error } = await supabase
         .from("items")
         .select("id, kod_item, nama_item, kekuatan, id_bentuk")
         .eq("aktif", true)
-        .order("nama_item");
+        .order("nama_item")
+        .limit(1000);
       if (error) throw error;
       const formIds = [...new Set((data ?? []).map((item: any) => item.id_bentuk).filter(Boolean))];
       const formMap = new Map<string, string>();
@@ -742,9 +770,14 @@ export default function ReportPage() {
     try {
       if (!inventoryData) return;
       // Flatten: each batch becomes a separate row
-      const flat = inventoryData.flatMap((item) =>
-        item.item_batches.length > 0
-          ? item.item_batches.map((b) => ({
+      // #8: kecualikan kelompok dilupuskan — rekod mati tanpa status dalam
+      // eksport mengelirukan (paparan UI mengagregat dan hanya mengira yang
+      // hidup). Kelompok luput tetapi belum dilupuskan dikekalkan kerana
+      // memerlukan tindakan (lihat tab Akan Luput).
+      const flat = inventoryData.flatMap((item) => {
+        const live = item.item_batches.filter((b) => !b.dilupuskan);
+        return live.length > 0
+          ? live.map((b) => ({
               kod_item: item.kod_item,
               nama_item: formatItemDisplay(item),
               kekuatan: item.kekuatan ?? "-",
@@ -763,8 +796,8 @@ export default function ReportPage() {
                 tarikh_luput: "-",
                 kuantiti: 0,
               },
-            ]
-      );
+            ];
+      });
       await exportToExcel(flat, "Laporan_Inventori", {
         columnLabels: INVENTORY_COLUMN_LABELS,
         subtitle: "Paras Stok Inventori",
@@ -779,9 +812,11 @@ export default function ReportPage() {
   const handleExportInventoryPDF = async () => {
     try {
       if (!inventoryData) return;
-      const flat = inventoryData.flatMap((item) =>
-        item.item_batches.length > 0
-          ? item.item_batches.map((b) => ({
+      // #8: selari eksport Excel — kecualikan kelompok dilupuskan.
+      const flat = inventoryData.flatMap((item) => {
+        const live = item.item_batches.filter((b) => !b.dilupuskan);
+        return live.length > 0
+          ? live.map((b) => ({
               kod_item: item.kod_item,
               nama_item: formatItemDisplay(item),
               kekuatan: item.kekuatan ?? "-",
@@ -800,8 +835,8 @@ export default function ReportPage() {
                 tarikh_luput: "-",
                 kuantiti: 0,
               },
-            ]
-      );
+            ];
+      });
       await exportToPDF(flat, "Laporan_Inventori", {
         columnLabels: INVENTORY_COLUMN_LABELS,
         subtitle: "Paras Stok Inventori",
@@ -826,12 +861,17 @@ const mapped = transactionsData.map((t) => ({
         kelompok: t.batch?.nombor_kelompok ?? "-",
         kakitangan: t.staff?.nama ?? "-",
       }));
+      // #1: dedahkan pemotongan had dalam fail yang dieksport.
+      const rangeInfo = (dateFrom || dateTo)
+        ? `Dari: ${dateFrom || "-"} | Hingga: ${dateTo || "-"}`
+        : "Semua tarikh";
+      const limitInfo = transactionsData.length >= TX_REPORT_LIMIT
+        ? ` | NOTA: terhad kepada ${TX_REPORT_LIMIT} rekod terkini — sempitkan julat untuk liputan penuh`
+        : "";
       await exportToExcel(mapped, "Laporan_Transaksi", {
         columnLabels: TRANSACTION_COLUMN_LABELS,
         subtitle: "Log Transaksi Bekalan",
-        filterInfo: (dateFrom || dateTo)
-          ? `Dari: ${dateFrom || "-"} | Hingga: ${dateTo || "-"}`
-          : "Semua tarikh",
+        filterInfo: rangeInfo + limitInfo + ' | Skop: bekalan sebenar sahaja (penolakan "Tak Perlu Dibekalkan" dikecualikan)',
         numericColumns: ["kuantiti"],
       });
       toast.success("Fail Excel transaksi berjaya dimuat turun!");
@@ -853,12 +893,17 @@ const mapped = transactionsData.map((t) => ({
         kelompok: t.batch?.nombor_kelompok ?? "-",
         kakitangan: t.staff?.nama ?? "-",
       }));
+      // #1: dedahkan pemotongan had dalam fail yang dieksport.
+      const rangeInfo = (dateFrom || dateTo)
+        ? `Dari: ${dateFrom || "-"} | Hingga: ${dateTo || "-"}`
+        : "Semua tarikh";
+      const limitInfo = transactionsData.length >= TX_REPORT_LIMIT
+        ? ` | NOTA: terhad kepada ${TX_REPORT_LIMIT} rekod terkini — sempitkan julat untuk liputan penuh`
+        : "";
       await exportToPDF(mapped, "Laporan_Transaksi", {
         columnLabels: TRANSACTION_COLUMN_LABELS,
         subtitle: "Log Transaksi Bekalan",
-        filterInfo: (dateFrom || dateTo)
-          ? `Dari: ${dateFrom || "-"} | Hingga: ${dateTo || "-"}`
-          : "Semua tarikh",
+        filterInfo: rangeInfo + limitInfo + ' | Skop: bekalan sebenar sahaja (penolakan "Tak Perlu Dibekalkan" dikecualikan)',
         numericColumns: ["kuantiti"],
       });
       toast.success("Fail PDF transaksi berjaya dimuat turun!");
@@ -977,6 +1022,7 @@ const mapped = transactionsData.map((t) => ({
       const opts = {
         columnLabels: LOW_STOCK_COLUMN_LABELS,
         subtitle: "Stok Rendah — Item Di Bawah Paras Minimum",
+        filterInfo: "Kaedah: keperluan 4 minggu = (penggunaan 12 minggu / 12) x 4; baki = stok boleh dibekal (belum luput, tidak dilupuskan)",
         numericColumns: ["kuantiti_diperlukan", "baki_semasa"],
       };
       await exportToExcel(mapped, "Laporan_Stok_Rendah", opts);
@@ -998,6 +1044,7 @@ const mapped = transactionsData.map((t) => ({
       const opts = {
         columnLabels: LOW_STOCK_COLUMN_LABELS,
         subtitle: "Stok Rendah — Item Di Bawah Paras Minimum",
+        filterInfo: "Kaedah: keperluan 4 minggu = (penggunaan 12 minggu / 12) x 4; baki = stok boleh dibekal (belum luput, tidak dilupuskan)",
         numericColumns: ["kuantiti_diperlukan", "baki_semasa"],
       };
       await exportToPDF(mapped, "Laporan_Stok_Rendah", opts);
@@ -1133,10 +1180,10 @@ const mapped = transactionsData.map((t) => ({
         </div>
       )}
 
-      {/* Tab Content */}
-        <div
-          key={activeTab}
-        >
+      {/* Tab Content — #5: tiada key={activeTab}; kunci sebelum ini me-remount
+          kandungan setiap kali tukar tab dan membuang keadaan dalaman (cth
+          kedudukan skrol). Pertanyaan dicache mengikut tab masing-masing. */}
+        <div>
           {activeTab === "inventory" ? (
             <InventoryTab
               data={inventoryData}
@@ -1418,6 +1465,9 @@ function AnnualUsageTab({
   const years = Array.from({ length: 5 }, (_, i) => currentYear - i);
   const totalUsage = data?.reduce((sum, m) => sum + m.total, 0) ?? 0;
   const selectedItem = items.find((i) => i.id === selectedItemId);
+  // #2: notis apabila senarai kombobox mencapai had pertanyaan (1000) —
+  // item di luar susunan abjad mungkin tiada dalam senarai.
+  const hitItemLimit = items.length >= 1000;
 
   return (
     <Card
@@ -1486,6 +1536,11 @@ function AnnualUsageTab({
               searchPlaceholder="Cari item..."
               emptyText="Tiada item dijumpai."
             />
+            {hitItemLimit && (
+              <p className="text-2xs mt-1.5" style={{ color: "var(--text-secondary)" }}>
+                Memaparkan 1000 item pertama mengikut abjad — item tiada dalam senarai boleh dicari melalui Senarai Inventori untuk mendapatkan kodnya.
+              </p>
+            )}
           </div>
           <div className="w-full sm:w-40">
             <label className="text-xs font-semibold block mb-1" style={{ color: "var(--text-secondary)" }}>Tahun</label>
@@ -1583,8 +1638,11 @@ function TransactionsTab({
   onExportExcel?: () => void;
   onExportPDF?: () => void;
 }) {
-  // Only display first 100 records, but all 500 are available for export
-  const displayData = data?.slice(0, 100) ?? [];
+  // #1: paparan terhad 100 pertama, tetapi amaran + kapsyen mendedahkan
+  // pemotongan (sebelum ini hanya komen kod). Eksport merangkumi semua N.
+  const totalCount = data?.length ?? 0;
+  const displayData = data?.slice(0, TX_DISPLAY_LIMIT) ?? [];
+  const hitReportLimit = totalCount >= TX_REPORT_LIMIT;
 
   return (
     <Card
@@ -1602,12 +1660,19 @@ function TransactionsTab({
         <div className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3" style={{ borderBottom: "1px solid var(--border-light)" }}>
           <div className="flex items-center gap-2">
             <Activity className="w-4 h-4" style={{ color: "#7c3aed" }} />
-            <h2
-              className="text-[15px] font-bold"
-              style={{ color: "var(--text-primary)" }}
-            >
-              Log Transaksi Bekalan
-            </h2>
+            <div>
+              <h2
+                className="text-[15px] font-bold"
+                style={{ color: "var(--text-primary)" }}
+              >
+                Log Transaksi Bekalan
+              </h2>
+              {/* #4: jelaskan skop — hanya bekalan sebenar; lawatan "Tak Perlu
+                  Bekal" (penolakan) tidak termasuk dalam laporan ini. */}
+              <p className="text-xs mt-0.5" style={{ color: "var(--text-secondary)" }}>
+                Rekod bekalan sebenar sahaja — lawatan "Tak Perlu Dibekalkan" tidak termasuk.
+              </p>
+            </div>
           </div>
           <div className="flex flex-col sm:flex-row sm:items-end gap-2.5">
             <div className="flex items-end gap-2 rounded-xl px-2.5 py-2" style={{ background: "var(--bg-secondary)", border: "1px solid var(--border-light)" }}>
@@ -1688,7 +1753,21 @@ function TransactionsTab({
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto" role="region" aria-label="Jadual stok rendah" tabIndex={0}>
+          <>
+          {hitReportLimit && (
+            <div className="mx-4 sm:mx-5 mt-3 flex items-start gap-2 rounded-xl px-3 py-2.5" role="alert" style={{ background: "rgba(245,158,11,0.08)", border: "1px solid rgba(245,158,11,0.25)" }}>
+              <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" style={{ color: "#d97706" }} />
+              <p className="text-xs font-medium" style={{ color: "#92400e" }}>
+                Had {TX_REPORT_LIMIT} rekod terkini dicapai — sempitkan julat tarikh untuk liputan penuh. Eksport juga terhad kepada {TX_REPORT_LIMIT} rekod.
+              </p>
+            </div>
+          )}
+          {totalCount > displayData.length && (
+            <p className="px-4 sm:px-5 pt-3 text-xs" style={{ color: "var(--text-secondary)" }}>
+              Memaparkan {displayData.length} daripada {totalCount.toLocaleString("ms-MY")} rekod — eksport merangkumi semua {totalCount.toLocaleString("ms-MY")} rekod.
+            </p>
+          )}
+          <div className="overflow-x-auto" role="region" aria-label="Log transaksi bekalan" tabIndex={0}>
             <table className="w-full min-w-[620px] border-collapse">
               <thead>
                 <tr>
@@ -1788,6 +1867,7 @@ function TransactionsTab({
               </tbody>
             </table>
           </div>
+          </>
         )}
       </CardContent>
     </Card>
@@ -1841,7 +1921,7 @@ function ExpiryTab({
                 className="h-11 rounded-lg px-2 text-xs font-medium sm:h-9"
                 style={{ background: "var(--card)", border: "1px solid var(--border)", color: "var(--text-primary)" }}
               >
-                {[7, 14, 30, 60, 90, 180].map((duration) => (
+                {ALLOWED_EXPIRY_DAYS.map((duration) => (
                   <option key={duration} value={duration}>{duration} hari</option>
                 ))}
               </select>
@@ -1954,6 +2034,11 @@ function LowStockTab({
             <div>
               <h2 className="text-[15px] font-bold" style={{ color: "var(--text-primary)" }}>Stok Rendah</h2>
               <p className="text-xs mt-0.5" style={{ color: "var(--text-secondary)" }}>Item dengan baki semasa kurang daripada keperluan 4 minggu</p>
+              {/* #7: jelaskan kaedah — sebelum ini "keperluan 4 minggu" tidak
+                  ditakrifkan di mana-mana dalam UI. */}
+              <p className="text-2xs mt-0.5" style={{ color: "var(--text-muted)" }}>
+                Kaedah: keperluan = purata penggunaan 12 minggu lepas × 4; baki = stok boleh dibekal sahaja (belum luput, tidak dilupuskan).
+              </p>
             </div>
           </div>
           {onExportExcel && onExportPDF && (

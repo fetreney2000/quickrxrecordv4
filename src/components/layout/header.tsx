@@ -7,7 +7,6 @@ import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/hooks/use-auth";
 import { escapeLikeTerm } from "@/lib/postgrest";
 import { formatMyKad, cn } from "@/lib/utils";
-import { useNavStore } from "@/lib/nav-store";
 import { useTheme } from "@/lib/theme-provider";
 
 interface SearchResult {
@@ -24,8 +23,13 @@ export function Header() {
   const [debounced, setDebounced] = useState("");
   const [open, setOpen] = useState(false);
   const [showAddPatient, setShowAddPatient] = useState(false);
+  // #7: indeks pilihan aktif papan kekunci (-1 = tiada). Ditetapkan semula
+  // setiap kali istilah carian berubah supaya tidak menuding ke baris lapuk.
+  const [activeIdx, setActiveIdx] = useState(-1);
+  useEffect(() => {
+    setActiveIdx(-1);
+  }, [debounced]);
   const containerRef = useRef<HTMLDivElement>(null);
-  const setNavSource = useNavStore((s) => s.setNavSource);
   const { theme, toggle: toggleTheme } = useTheme();
 
   const canViewPatients = can("view_patients");
@@ -50,7 +54,17 @@ export function Header() {
     return () => document.removeEventListener("mousedown", onClick);
   }, []);
 
-  const { data, isFetching } = useQuery({
+  // Tutup dropdown dengan Escape (kebolehcapaian papan kekunci).
+  useEffect(() => {
+    if (!open) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open ]);
+
+  const { data, isFetching, isError, refetch } = useQuery({
     queryKey: ["patient-search", debounced],
     enabled: canViewPatients && debounced.trim().length >= 2 && open,
     queryFn: async () => {
@@ -77,16 +91,32 @@ export function Header() {
   const results = data?.results ?? [];
   const total = data?.total ?? 0;
 
+  // #7: navigasi anak panah + Enter dalam dropdown hasil.
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (!open) setOpen(true);
+      if (results.length === 0) return;
+      e.preventDefault();
+      setActiveIdx((prev) => {
+        if (e.key === "ArrowDown") return prev >= results.length - 1 ? 0 : prev + 1;
+        return prev <= 0 ? results.length - 1 : prev - 1;
+      });
+    } else if (e.key === "Enter" && open && activeIdx >= 0 && activeIdx < results.length) {
+      e.preventDefault();
+      handleSelect(results[activeIdx].id);
+    }
+  };
+
   const handleSelect = (id: string) => {
     setOpen(false);
     setQuery("");
-    setNavSource("search");
+    // #2 cangkerang: sumber navigasi dibawa oleh param URL (?from=search);
+    // stor nav telah dibuang (tulis-sahaja, tidak pernah dibaca).
     navigate(`/pesakit/${id}?from=search`);
   };
 
   const handleViewAll = () => {
     setOpen(false);
-    setNavSource("list");
     navigate(`/pesakit?q=${encodeURIComponent(debounced.trim())}`);
   };
 
@@ -166,7 +196,18 @@ export function Header() {
                     setOpen(true);
                   }}
                   onFocus={() => setOpen(true)}
+                  onKeyDown={handleSearchKeyDown}
                   placeholder="Cari pesakit..."
+                  aria-label="Cari pesakit"
+                  role="combobox"
+                  aria-expanded={showDropdown}
+                  aria-controls="header-patient-listbox"
+                  aria-autocomplete="list"
+                  aria-activedescendant={
+                    activeIdx >= 0 && activeIdx < results.length
+                      ? `header-patient-option-${results[activeIdx].id}`
+                      : undefined
+                  }
                   className="header-search-input w-full h-10 pl-10 pr-10 text-sm rounded-[14px] border transition-all outline-none"
                   style={{
                     background: open ? "var(--card)" : "var(--card)",
@@ -193,21 +234,40 @@ export function Header() {
                     overflowY: "auto",
                   }}
                 >
-                  {results && results.length > 0 ? (
-                    <ul className="py-1">
-                      {results.map((p) => (
-                        <li key={p.id}>
+                  {isError && !isFetching ? (
+                    <div className="py-6 px-4 text-center space-y-3" role="alert">
+                      <p className="text-sm font-medium" style={{ color: "#b91c1c" }}>Gagal mencari. Semak sambungan anda.</p>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => { e.preventDefault(); refetch(); }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors"
+                        style={{ background: "var(--bg-secondary)", color: "var(--text-primary)", border: "1px solid var(--border-medium)" }}
+                      >
+                        Cuba Semula
+                      </button>
+                    </div>
+                  ) : results && results.length > 0 ? (
+                    <ul id="header-patient-listbox" role="listbox" aria-label="Hasil carian pesakit" className="py-1">
+                      {results.map((p, idx) => (
+                        <li key={p.id} role="presentation">
                           <button
                             type="button"
+                            role="option"
+                            id={`header-patient-option-${p.id}`}
+                            aria-selected={idx === activeIdx}
                             // Use mousedown to fire before blur
                             onMouseDown={(e) => {
                               e.preventDefault();
                               handleSelect(p.id);
                             }}
+                            onMouseMove={() => {
+                              if (activeIdx !== idx) setActiveIdx(idx);
+                            }}
                             className="w-full text-left px-4 py-2.5 transition-colors border-b last:border-b-0"
-                            style={{ borderColor: "var(--border-light)" }}
-                            onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-accent-blue)"; }}
-                            onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
+                            style={{
+                              borderColor: "var(--border-light)",
+                              background: idx === activeIdx ? "var(--bg-accent-blue)" : "transparent",
+                            }}
                           >
                             <div className="flex items-center gap-2">
                               <User className="w-3.5 h-3.5 text-blue-500 flex-shrink-0" />
@@ -217,7 +277,7 @@ export function Header() {
                             </div>
                             {(p.nombor_kad_pengenalan ||
                               p.nombor_pendaftaran_hospital) && (
-                              <div className="mt-0.5 ml-5.5 flex flex-wrap gap-2 text-xs text-muted-foreground">
+                              <div className="mt-0.5 ml-6 flex flex-wrap gap-2 text-xs text-muted-foreground">
                                 {p.nombor_kad_pengenalan && (
                                   <span>KP: {formatMyKad(p.nombor_kad_pengenalan)}</span>
                                 )}

@@ -3,17 +3,16 @@
  * Desktop: grid 5 lajur
  * Mudah alih: card dengan avatar, nama, meta, ChevronRight
  */
-import { ArrowRight, IdCard, FileText, Phone } from "lucide-react";
+import { ArrowRight, IdCard, Activity, Phone } from "lucide-react";
 import { cn, formatMyKad, formatPhone } from "@/lib/utils";
 import type { Patient } from "@/types";
 
 interface PatientRowProps {
   patient: Patient & { bilangan_item?: number };
-  index: number;
   onClick: () => void;
 }
 
-export function PatientRow({ patient, index, onClick }: PatientRowProps) {
+export function PatientRow({ patient, onClick }: PatientRowProps) {
   return (
     <>
       {/* Desktop: grid row */}
@@ -132,6 +131,14 @@ export function PatientRow({ patient, index, onClick }: PatientRowProps) {
               <span className="flex items-center gap-0.5">
                 <Phone className="w-3 h-3" />
                 {formatPhone(patient.nombor_telefon)}
+              </span>
+            )}
+            {/* #6: sandaran No. Hospital — sebelum ini pesakit yang hanya
+                mempunyai No. Hospital memaparkan baris meta kosong di mudah alih. */}
+            {!patient.nombor_kad_pengenalan && !patient.nombor_telefon && patient.nombor_pendaftaran_hospital && (
+              <span className="flex items-center gap-0.5">
+                <Activity className="w-3 h-3" />
+                {patient.nombor_pendaftaran_hospital}
               </span>
             )}
           </div>

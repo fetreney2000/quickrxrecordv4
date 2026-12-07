@@ -7,11 +7,10 @@ import type { CombinedTransaction } from "@/hooks/use-inventory";
 
 interface TransactionRowProps {
   tx: CombinedTransaction;
-  index: number;
   baki: number | null;
 }
 
-export function TransactionRow({ tx, index, baki }: TransactionRowProps) {
+export function TransactionRow({ tx, baki }: TransactionRowProps) {
   const isUp = tx.perubahan > 0;
   const isDown = tx.perubahan < 0;
 

@@ -7,24 +7,27 @@ import type { Item } from "@/types";
 
 interface StockRowProps {
   item: Item & {
-    item_batches: { kuantiti: number }[];
+    item_batches: { kuantiti: number; dilupuskan?: boolean }[];
     item_forms: { id: string; nama: string } | null;
     patient_item_assignments: { id: string }[];
     /** MEDIUM-1: stok boleh dibekal (mungkin tiada pra-042) */
     dispensable_stock?: number | null;
   };
-  index: number;
   onClick: () => void;
 }
 
 function computeStock(item: StockRowProps["item"]): number {
+  // #4: selari dengan pelayan (FILTER WHERE NOT dilupuskan) dan cangkuk
+  // (computeStock) — kelompok yang dilupuskan tidak dikira dalam lencana.
+  // Laluan RPC membekalkan jumlah agregat tanpa bendera, jadi tiada perubahan
+  // di sana; laluan sandaran kini betul.
   return (item.item_batches ?? []).reduce(
-    (sum, b) => sum + (b.kuantiti || 0),
+    (sum, b) => sum + (!b.dilupuskan ? b.kuantiti || 0 : 0),
     0
   );
 }
 
-export function StockRow({ item, index, onClick }: StockRowProps) {
+export function StockRow({ item, onClick }: StockRowProps) {
   const stock = computeStock(item);
   // MEDIUM-1: paparkan stok boleh dibekal apabila ia kurang daripada jumlah
   // fizikal (bakinya terperangkap dalam kelompok luput/dilupuskan).

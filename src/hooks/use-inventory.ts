@@ -251,10 +251,13 @@ export function useItems({
       }
       // Fallback: RPC not yet deployed — legacy client-side queries
       // (lajur eksplisit — elak SELECT *).
+      // #5: tugasan TIDAK dibenamkan — penapis pada jadual terbenam menapis
+      // baris induk dalam PostgREST, jadi kiraan aktif diambil berasingan
+      // (lihat fetchActiveAssignmentCounts) selari dengan RPC (aktif=true).
       let query = supabase
         .from("items")
         .select(
-          `${ITEM_COLUMNS}, item_batches(kuantiti, tarikh_luput, dilupuskan), patient_item_assignments(id)`,
+          `${ITEM_COLUMNS}, item_batches(kuantiti, tarikh_luput, dilupuskan)`,
           { count: "exact" }
         )
         .eq("aktif", true);
@@ -270,9 +273,17 @@ export function useItems({
 
       // stok dan baki kuota bukan lajur dalam jadual items (nilai terhitung),
       // jadi isihan dilakukan di sisi klien selepas memuatkan semua padanan.
+      // #3: had keselamatan laluan sandaran — cawangan ini mengisih di klien,
+      // jadi tanpa had ia memuat SEMUA padanan ke ingatan. Laluan RPC biasa
+      // (dikerahkan) tidak terjejas kerana membuat halaman di pelayan.
+      // `count: exact` kekal melaporkan jumlah sebenar untuk halaman.
       if (needsClientSort) {
-        const { data, error, count } = await query;
+        const { data, error, count } = await query.limit(2000);
         if (error) throw error;
+
+        const activeCounts = await fetchActiveAssignmentCounts(
+          ((data ?? []) as any[]).map((item: any) => item.id)
+        );
 
         const formIds = [...new Set((data ?? []).map((item: any) => item.id_bentuk).filter(Boolean))];
         const formMap = new Map<string, string>();
@@ -289,6 +300,9 @@ export function useItems({
           ...item,
           bentuk: formMap.get(item.id_bentuk) ?? null,
           dispensable_stock: computeDispensable(item),
+          patient_item_assignments: dummyAssignments(
+            activeCounts.get(item.id) ?? 0
+          ),
         }));
         rows.sort((a: any, b: any) => {
           const av = sort.key === "stock" ? computeStock(a) : computeRemaining(a);
@@ -305,15 +319,25 @@ export function useItems({
         };
       }
 
-      // Sort
-      if (sort) {
-        if (sort.key === "quota") {
+      // Sort — #6: senarai putih kunci lajur sandaran (cermin #10 Senarai
+      // Pesakit). Kunci asing (cth daripada queryKey basi) kembali kepada
+      // 'nama_item' dan bukannya dihantar mentah ke PostgREST.
+      // 'stock'/'remaining' dikendalikan cawangan needsClientSort di atas dan
+      // tidak sampai ke sini; 'quota' dipetakan ke lajur 'kuota'.
+      const ALLOWED_FALLBACK_SORT_KEYS: Record<string, string> = {
+        kod_item: "kod_item",
+        nama_item: "nama_item",
+        quota: "kuota",
+        kuota: "kuota",
+      };
+      if (sort && sort.key !== "stock" && sort.key !== "remaining") {
+        if (sort.key === "quota" || sort.key === "kuota") {
           query = query.order("kuota", {
             ascending: sort.dir === "asc",
             nullsFirst: false,
           });
         } else {
-          query = query.order(sort.key, {
+          query = query.order(ALLOWED_FALLBACK_SORT_KEYS[sort.key] ?? "nama_item", {
             ascending: sort.dir === "asc",
           });
         }
@@ -327,6 +351,10 @@ export function useItems({
 
       const { data, error, count } = await query;
       if (error) throw error;
+
+      const activeCounts = await fetchActiveAssignmentCounts(
+        ((data ?? []) as any[]).map((item: any) => item.id)
+      );
 
       const formIds = [...new Set((data ?? []).map((item: any) => item.id_bentuk).filter(Boolean))];
       const formMap = new Map<string, string>();
@@ -344,6 +372,9 @@ export function useItems({
           ...item,
           bentuk: formMap.get(item.id_bentuk) ?? null,
           dispensable_stock: computeDispensable(item),
+          patient_item_assignments: dummyAssignments(
+            activeCounts.get(item.id) ?? 0
+          ),
         })),
         total: count ?? 0,
         totalPages: Math.max(1, Math.ceil((count ?? 0) / pageSize)),
@@ -360,6 +391,35 @@ function computeStock(item: { item_batches?: { kuantiti: number; dilupuskan?: bo
     (sum, b) => sum + (!b.dilupuskan ? b.kuantiti || 0 : 0),
     0
   );
+}
+
+/**
+ * #5: kiraan tugasan AKTIF setiap item untuk laluan sandaran.
+ * Penapis tidak boleh diletak pada jadual terbenam (`patient_item_assignments`)
+ * kerana PostgREST menapis baris INDUK melaluinya — jadi tanya secara
+ * berasingan (corak use-patients) dan bukannya membenam tanpa penapis yang
+ * turut mengira tugasan yang telah ditamatkan.
+ */
+async function fetchActiveAssignmentCounts(
+  itemIds: string[]
+): Promise<Map<string, number>> {
+  const map = new Map<string, number>();
+  if (itemIds.length === 0) return map;
+  const { data, error } = await supabase
+    .from("patient_item_assignments")
+    .select("item_id")
+    .eq("aktif", true)
+    .in("item_id", itemIds);
+  if (error) throw error;
+  for (const row of (data ?? []) as { item_id: string }[]) {
+    map.set(row.item_id, (map.get(row.item_id) ?? 0) + 1);
+  }
+  return map;
+}
+
+/** Bina tatasusunan gantian mengikut bilangan (bentuk dikekalkan untuk StockRow). */
+function dummyAssignments(count: number): { id: string }[] {
+  return Array.from({ length: count }, (_, i) => ({ id: `active-${i}` }));
 }
 
 /**
@@ -520,39 +580,55 @@ export function useAddItem() {
 /**
  * Semakan pendua kod item secara langsung (debounce 600ms) — amaran awal
  * sebelum hantar, selari dengan dialog pendaftaran pesakit. Perbandingan
- * tidak peka huruf besar/kecil; pulangkan padanan atau null.
+ * tidak peka huruf besar/kecil; pulangkan `{ duplicate, checking }`.
+ *
+ * #8: `checking` kekal true selagi input belum disemak (termasuk tetingkap
+ * debounce) supaya penghantar tidak boleh memintas semakan — sebelum ini
+ * hanya hasil dipulangkan dan hantaran dalam tetingkap 600ms bergantung
+ * semata-mata pada pengawal mutasi.
+ *
+ * Butiran Inventori #7: `excludeId` mengecualikan item sendiri supaya kod
+ * sedia ada tidak dilaporkan sebagai pendua diri semasa menyunting.
  */
-export function useItemDuplicateCheck(kod: string) {
+export function useItemDuplicateCheck(kod: string, excludeId?: string): {
+  duplicate: Pick<Item, "id" | "kod_item" | "nama_item"> | null;
+  checking: boolean;
+} {
   const [result, setResult] = useState<Pick<
     Item,
     "id" | "kod_item" | "nama_item"
   > | null>(null);
+  const [checking, setChecking] = useState(false);
 
   useEffect(() => {
     const trimmed = kod.trim();
     if (!trimmed) {
       setResult(null);
+      setChecking(false);
       return;
     }
     let cancelled = false;
+    setChecking(true);
     const t = setTimeout(async () => {
-      const { data, error } = await supabase
+      let q = supabase
         .from("items")
         .select("id, kod_item, nama_item")
-        .ilike("kod_item", escapeIlikeExact(trimmed))
-        .limit(1)
-        .maybeSingle();
+        .ilike("kod_item", escapeIlikeExact(trimmed));
+      if (excludeId) q = q.neq("id", excludeId);
+      const { data, error } = await q.limit(1).maybeSingle();
       if (cancelled) return;
-      if (error) return;
-      setResult((data as Pick<Item, "id" | "kod_item" | "nama_item">) ?? null);
+      if (!error) {
+        setResult((data as Pick<Item, "id" | "kod_item" | "nama_item">) ?? null);
+      }
+      setChecking(false);
     }, 600);
     return () => {
       cancelled = true;
       clearTimeout(t);
     };
-  }, [kod]);
+  }, [kod, excludeId]);
 
-  return result;
+  return { duplicate: result, checking };
 }
 
 export function useUpdateItem(id: string | undefined) {
@@ -1299,12 +1375,16 @@ export function usePatientsList() {
   return useQuery({
     queryKey: ["patients-list"],
     queryFn: async () => {
+      // #4: had keselamatan — penapis dropdown tidak mampu menampung ribuan
+      // pilihan; 500 nama terkini mengikut susunan sudah memadai untuk
+      // penapis (carian teks penuh kekal di halaman Senarai Pesakit).
       const { data, error } = await supabase
         .from("patients")
         .select("id, nama")
         .eq("aktif", true)
         .is("merged_into", null)
-        .order("nama");
+        .order("nama")
+        .limit(500);
       if (error) throw error;
       return (data ?? []) as { id: string; nama: string }[];
     },
@@ -1316,11 +1396,13 @@ export function useStaffList() {
   return useQuery({
     queryKey: ["staff-list"],
     queryFn: async () => {
+      // #4: had keselamatan seperti di atas.
       const { data, error } = await supabase
         .from("profiles")
         .select("id, nama")
         .eq("aktif", true)
-        .order("nama");
+        .order("nama")
+        .limit(500);
       if (error) throw error;
       return (data ?? []) as { id: string; nama: string }[];
     },

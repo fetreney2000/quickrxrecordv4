@@ -5,6 +5,7 @@ import { useMemo, useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Users,
+  User,
   Search,
   IdCard,
   Activity,
@@ -23,7 +24,6 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Breadcrumb } from "@/components/layout/breadcrumb";
 import { useAuth } from "@/hooks/use-auth";
-import { useNavStore, HOME_CRUMB } from "@/lib/nav-store";
 import {
   SEARCH_DEBOUNCE_MS,
   usePatients,
@@ -36,56 +36,93 @@ import { formatDate, formatMyKad } from "@/lib/utils";
 import type { Patient } from "@/types";
 import { Skeleton, SkeletonRow } from "@/components/ui/skeleton";
 
-function User(props: { className?: string }) {
-  return (
-    <svg {...props} xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
-      <circle cx="12" cy="7" r="4" />
-    </svg>
-  );
-}
-
 export default function PatientListPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { can } = useAuth();
-  const setNavSource = useNavStore((s) => s.setNavSource);
-  const setBreadcrumbTrail = useNavStore((s) => s.setBreadcrumbTrail);
 
   const initialQuery = searchParams.get("q") ?? "";
   const [search, setSearch] = useState(initialQuery);
   const [debouncedSearch, setDebouncedSearch] = useState(initialQuery);
   const [searchFocused, setSearchFocused] = useState(false);
-  const [page, setPage] = useState(0);
+  // #5: keadaan halaman dan isihan diasingkan setiap tab — tukar tab tidak
+  // lagi memadam isihan tab lain atau melompatkan halaman tab yang ditinggalkan.
+  // Carian dikongsi (satu kotak carian setiap tab terikat pada nilai yang sama).
+  const [pageAktif, setPageAktif] = useState(0);
+  const [pageDinyahaktif, setPageDinyahaktif] = useState(0);
+  const [sortAktif, setSortAktif] = useState<SortState | null>(null);
+  const [sortDinyahaktif, setSortDinyahaktif] = useState<SortState | null>(null);
   const [pageSize, setPageSize] = useState(50);
-  const [sort, setSort] = useState<SortState | null>(null);
   const [openAdd, setOpenAdd] = useState(false);
   const [activeTab, setActiveTab] = useState<"aktif" | "dinyahaktif">("aktif");
+  const isActive = activeTab === "aktif";
+  const page = isActive ? pageAktif : pageDinyahaktif;
+  const sort = isActive ? sortAktif : sortDinyahaktif;
+  const setPage: React.Dispatch<React.SetStateAction<number>> = useCallback(
+    (v) => {
+      if (isActive) setPageAktif(v as React.SetStateAction<number>);
+      else setPageDinyahaktif(v as React.SetStateAction<number>);
+    },
+    [isActive]
+  );
+  const setSort: React.Dispatch<React.SetStateAction<SortState | null>> = useCallback(
+    (v) => {
+      if (isActive) setSortAktif(v as React.SetStateAction<SortState | null>);
+      else setSortDinyahaktif(v as React.SetStateAction<SortState | null>);
+    },
+    [isActive]
+  );
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchInputRefAktif = useRef<HTMLInputElement>(null);
   const searchInputRefDinyahaktif = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (initialQuery) searchInputRefAktif.current?.focus();
-    setBreadcrumbTrail([HOME_CRUMB, { label: "Senarai Pesakit" }]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // Segerakkan kotak carian apabila parameter URL ?q= berubah (cth butang
+  // belakang/depan penyemak imbas selepas navigasi dari halaman lain).
+  const urlQuery = searchParams.get("q") ?? "";
+  useEffect(() => {
+    setSearch(urlQuery);
+  }, [urlQuery]);
   useEffect(() => {
     if (debounceTimer.current) clearTimeout(debounceTimer.current);
     debounceTimer.current = setTimeout(() => {
       setDebouncedSearch(search);
-      setPage(0);
+      // Carian dikongsi — tetapkan semula kedua-dua halaman.
+      setPageAktif(0);
+      setPageDinyahaktif(0);
     }, SEARCH_DEBOUNCE_MS);
     return () => { if (debounceTimer.current) clearTimeout(debounceTimer.current); };
   }, [search]);
 
-  useEffect(() => { setPage(0); }, [pageSize]);
-  useEffect(() => { setPage(0); setSort(null); }, [activeTab]);
+  useEffect(() => { setPageAktif(0); setPageDinyahaktif(0); }, [pageSize]);
+  // #1 + #5: apit halaman tab aktif bila jumlah halaman mengecil (cth carian
+  // menyempit, rekod dinyahaktifkan di tempat lain) — elak "Halaman 6
+  // daripada 2" dengan senarai kosong. Tukar tab tidak lagi menetapkan semula
+  // halaman/isisihan — setiap tab mengekalkan keadaannya sendiri.
 
-  const isActive = activeTab === "aktif";
-  const { data, isLoading, isFetching } = usePatients({ search: debouncedSearch, page, pageSize, sort, active: isActive });
+  const { data, isLoading, isFetching, isError, isPlaceholderData, refetch } = usePatients({ search: debouncedSearch, page, pageSize, sort, active: isActive });
   const patients = data?.patients ?? [];
   const total = data?.total ?? 0;
   const totalPages = data?.totalPages ?? 1;
+  // #14: pin kandungan pada tab asal data — `placeholderData` mengekalkan
+  // baris tab lama semasa pertanyaan tab baharu dimuat, dan `mode` bertukar
+  // serta-merta mengikut tab aktif. Tanpa pin ini, pengguna melihat seketika
+  // pesakit Aktif digayakan sebagai baris dinyahaktif (avatar kelabu)
+  // atau sebaliknya. Semasa bertukar, papar rangka muatan dan bukannya
+  // kandungan tab yang salah; carian/halaman kekal menunjukkan data basi
+  // + penunjuk seperti biasa.
+  const [contentTab, setContentTab] = useState<"aktif" | "dinyahaktif">("aktif");
+  useEffect(() => {
+    if (!isLoading && !isPlaceholderData) setContentTab(activeTab);
+  }, [isLoading, isPlaceholderData, activeTab]);
+  const contentLoading = isLoading || contentTab !== activeTab;
+  useEffect(() => {
+    // Apit halaman TAB AKTIF sahaja — tab latar tidak terjejas.
+    if (isActive) setPageAktif((p) => Math.min(p, Math.max(0, totalPages - 1)));
+    else setPageDinyahaktif((p) => Math.min(p, Math.max(0, totalPages - 1)));
+  }, [totalPages, isActive]);
   const canEdit = can("manage_patients");
 
   const toggleSort = useCallback((columnKey: string) => {
@@ -94,13 +131,11 @@ export default function PatientListPage() {
       return { key: columnKey, dir: "asc" };
     });
     setPage(0);
-  }, []);
+  }, [setSort, setPage]);
 
   const handlePatientClick = useCallback((patient: Patient) => {
-    setNavSource("list");
-    setBreadcrumbTrail([HOME_CRUMB, { label: "Senarai Pesakit", href: "/pesakit" }, { label: patient.nama }]);
     navigate(`/pesakit/${patient.id}?from=list`);
-  }, [navigate, setNavSource, setBreadcrumbTrail]);
+  }, [navigate]);
 
   const pageButtons = useMemo(() => {
     const buttons: (number | "...")[] = [];
@@ -165,8 +200,10 @@ export default function PatientListPage() {
         <TabsContent value="aktif" className="mt-3">
           <PatientListContent
             patients={patients}
-            isLoading={isLoading}
+            isLoading={contentLoading}
             isFetching={isFetching}
+            isError={isError}
+            onRetry={() => refetch()}
             total={total}
             totalPages={totalPages}
             page={page}
@@ -191,8 +228,10 @@ export default function PatientListPage() {
         <TabsContent value="dinyahaktif" className="mt-3">
           <PatientListContent
             patients={patients}
-            isLoading={isLoading}
+            isLoading={contentLoading}
             isFetching={isFetching}
+            isError={isError}
+            onRetry={() => refetch()}
             total={total}
             totalPages={totalPages}
             page={page}
@@ -219,7 +258,7 @@ export default function PatientListPage() {
   );
 }
 
-interface SortableHeaderProps { columnKey: string; label: string; sort: SortState | null; onSort: (key: string) => void; icon: LucideIcon | typeof User; }
+interface SortableHeaderProps { columnKey: string; label: string; sort: SortState | null; onSort: (key: string) => void; icon: LucideIcon; }
 
 function SortableHeader({ columnKey, label, sort, onSort, icon: Icon }: SortableHeaderProps) {
   const isActive = sort?.key === columnKey;
@@ -249,6 +288,8 @@ interface PatientListContentProps {
   patients: (Patient & { bilangan_item?: number; dinyahaktif_oleh_nama?: string })[];
   isLoading: boolean;
   isFetching: boolean;
+  isError: boolean;
+  onRetry: () => void;
   total: number;
   totalPages: number;
   page: number;
@@ -273,6 +314,8 @@ function PatientListContent({
   patients,
   isLoading,
   isFetching,
+  isError,
+  onRetry,
   total,
   totalPages,
   page,
@@ -300,7 +343,7 @@ function PatientListContent({
         <div className="flex items-center gap-2 flex-1 min-w-0">
           <div className="relative flex-1 min-w-0" style={{ maxWidth: 500 }}>
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4" style={{ color: searchFocused ? "#1877f2" : "var(--text-muted)" }} />
-            <Input ref={searchInputRef} type="search" value={search} onChange={(e) => setSearch(e.target.value)} onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)} placeholder="Cari nama, No. KP, atau No. Hospital..." className="h-9 pl-10 text-sm font-medium" style={{ background: "var(--bg-accent-blue)", border: searchFocused ? "1px solid rgba(24,119,242,0.3)" : "1px solid transparent", borderRadius: 10, boxShadow: searchFocused ? "0 0 0 4px rgba(24,119,242,0.08)" : "none" }} />
+            <Input ref={searchInputRef} type="search" value={search} onChange={(e) => setSearch(e.target.value)} onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)} placeholder="Cari nama, No. KP, atau No. Hospital..." aria-label="Cari pesakit" className="h-9 pl-10 text-sm font-medium" style={{ background: "var(--bg-accent-blue)", border: searchFocused ? "1px solid rgba(24,119,242,0.3)" : "1px solid transparent", borderRadius: 10, boxShadow: searchFocused ? "0 0 0 4px rgba(24,119,242,0.08)" : "none" }} />
           </div>
           <div className="inline-flex min-h-10 items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-semibold flex-shrink-0" style={{ background: isDeactivated ? "rgba(217,119,6,0.08)" : "var(--bg-accent-blue)", color: "var(--text-secondary)", border: isDeactivated ? "1px solid rgba(217,119,6,0.25)" : "1px solid var(--bg-accent-blue)" }}>
             <span style={{ color: isDeactivated ? "#d97706" : "#1877f2" }}>{total.toLocaleString("ms-MY")}</span><span>pesakit</span>
@@ -309,15 +352,25 @@ function PatientListContent({
         </div>
       </div>
       <div className="relative">
+        {isError && !isLoading && (
+          <div className="mx-3 sm:mx-5 mt-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl px-3 py-2.5" role="alert" style={{ background: "rgba(220,38,38,0.06)", border: "1px solid rgba(220,38,38,0.25)" }}>
+            <p className="text-xs font-medium" style={{ color: "#b91c1c" }}>
+              Gagal memuatkan senarai pesakit. Semak sambungan anda.
+            </p>
+            <Button size="sm" variant="outline" onClick={onRetry} title="Cuba semula" className="h-8 text-xs">
+              Cuba Semula
+            </Button>
+          </div>
+        )}
         {isLoading && <div>{Array.from({ length: 8 }).map((_, i) => <SkeletonRow key={i} cols={5} />)}</div>}
-        {!isLoading && patients.length === 0 && debouncedSearch && <div className="flex flex-col items-center justify-center py-12 gap-2" style={{ color: "var(--text-muted)" }}><Inbox className="w-10 h-10 opacity-40" /><p className="text-sm font-medium" style={{ color: "var(--text-secondary)" }}>Tiada pesakit dijumpai.</p><p className="text-xs">Cuba tukar kata kunci carian anda.</p></div>}
-        {!isLoading && patients.length === 0 && !debouncedSearch && (
+        {!isLoading && !isError && patients.length === 0 && debouncedSearch && <div className="flex flex-col items-center justify-center py-12 gap-2" style={{ color: "var(--text-muted)" }}><Inbox className="w-10 h-10 opacity-40" /><p className="text-sm font-medium" style={{ color: "var(--text-secondary)" }}>Tiada pesakit dijumpai.</p><p className="text-xs">Cuba tukar kata kunci carian anda.</p></div>}
+        {!isLoading && !isError && patients.length === 0 && !debouncedSearch && (
           <div className="flex flex-col items-center justify-center py-12 gap-2" style={{ color: "var(--text-muted)" }}>
             {isDeactivated ? <ShieldAlert className="w-10 h-10 opacity-40" /> : <Users className="w-10 h-10 opacity-40" />}
             <p className="text-sm font-medium" style={{ color: "var(--text-secondary)" }}>
               {isDeactivated ? "Tiada pesakit yang dinyahaktifkan." : "Tiada pesakit berdaftar."}
             </p>
-            {!isDeactivated && canEdit && <p className="text-xs">Klik "Daftar Pesakit" untuk mendaftarkan pesakit baru.</p>}
+            {!isDeactivated && canEdit && <p className="text-xs">Klik "Daftar Pesakit" untuk mendaftarkan pesakit baharu.</p>}
           </div>
         )}
         {!isLoading && patients.length > 0 && (
@@ -339,10 +392,10 @@ function PatientListContent({
                 <div role="columnheader">Bilangan Item</div>
               </div>
             )}
-            {patients.map((p, idx) => isDeactivated ? (
-              <DeactivatedPatientRow key={p.id} patient={p} index={idx} onClick={() => handlePatientClick(p)} />
+            {patients.map((p) => isDeactivated ? (
+              <DeactivatedPatientRow key={p.id} patient={p} onClick={() => handlePatientClick(p)} />
             ) : (
-              <PatientRow key={p.id} patient={p} index={idx} onClick={() => handlePatientClick(p)} />
+              <PatientRow key={p.id} patient={p} onClick={() => handlePatientClick(p)} />
             ))}
           </>
         )}
@@ -378,7 +431,7 @@ function PatientListContent({
 // ============================================================================
 // DeactivatedPatientRow — read-only row for deactivated patients
 // ============================================================================
-function DeactivatedPatientRow({ patient, index, onClick }: { patient: Patient & { dinyahaktif_oleh_nama?: string }; index: number; onClick: () => void }) {
+function DeactivatedPatientRow({ patient, onClick }: { patient: Patient & { dinyahaktif_oleh_nama?: string }; onClick: () => void }) {
   return (
     <>
       {/* Desktop: grid row */}
@@ -430,6 +483,13 @@ function DeactivatedPatientRow({ patient, index, onClick }: { patient: Patient &
               <span className="flex items-center gap-0.5">
                 <IdCard className="w-3 h-3" />
                 {formatMyKad(patient.nombor_kad_pengenalan)}
+              </span>
+            )}
+            {/* #6: sandaran No. Hospital untuk baris tanpa No. KP. */}
+            {!patient.nombor_kad_pengenalan && patient.nombor_pendaftaran_hospital && (
+              <span className="flex items-center gap-0.5">
+                <Activity className="w-3 h-3" />
+                {patient.nombor_pendaftaran_hospital}
               </span>
             )}
             {patient.tarikh_nyahaktif && (

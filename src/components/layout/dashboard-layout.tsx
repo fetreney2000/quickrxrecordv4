@@ -5,7 +5,6 @@ import { useAuth } from "@/hooks/use-auth";
 import { Sidebar } from "./sidebar";
 import { Header } from "./header";
 import { MobileNav } from "./mobile-nav";
-import { Toaster } from "sonner";
 
 export function DashboardLayout() {
   const { profile, loading, initialized } = useAuth();
@@ -128,17 +127,7 @@ export function DashboardLayout() {
 
       <MobileNav />
 
-      {/* Toaster for dashboard context */}
-      <Toaster
-        position="top-right"
-        richColors
-        closeButton
-        toastOptions={{
-          classNames: {
-            toast: "rounded-2xl shadow-card",
-          },
-        }}
-      />
+      {/* Toaster sejagat disediakan oleh App — tiada pendua di sini (#1). */}
     </div>
   );
 }

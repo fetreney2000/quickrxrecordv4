@@ -20,7 +20,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Activity, AlertTriangle, Loader2, ExternalLink, X } from "lucide-react";
+import { Activity, AlertTriangle, Loader2, ExternalLink } from "lucide-react";
 import { cn, toTitleCase, formatMyKad, formatPhone, digitsOnly } from "@/lib/utils";
 import { toast } from "sonner";
 import {
@@ -75,7 +75,7 @@ export function AddPatientDialog({ open, onOpenChange }: AddPatientDialogProps) 
       setForm(EMPTY_NEW_PATIENT);
     },
   });
-  const { match: duplicate, checking: duplicateChecking } = useCheckDuplicate(form);
+  const { matches: duplicates, match: duplicate, checking: duplicateChecking } = useCheckDuplicate(form);
 
   // Mulakan borang kosong setiap kali dialog dibuka — elak data basi
   // daripada sesi sebelumnya. Reset semasa buka (bukan semasa tutup)
@@ -124,10 +124,20 @@ export function AddPatientDialog({ open, onOpenChange }: AddPatientDialogProps) 
       ? "No. telefon mesti 9–12 digit."
       : null;
 
+  // #9: dasar pendua — rekod AKTIF dengan KP/Hospital yang sama disekat di
+  // klien (pelayan kekal sebagai penguatkuasa muktamad jika kekangan unik
+  // separa ditambah pada masa hadapan). Rekod tidak aktif/digabungkan masih
+  // dibenarkan dengan amaran.
+  const hasActiveDuplicate = duplicates.some((d) => !d.isInactive && !d.primary);
+
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (duplicateChecking) {
       toast.error("Sedang menyemak rekod pendua. Sila tunggu sebentar.");
+      return;
+    }
+    if (hasActiveDuplicate) {
+      toast.error("Rekod aktif dengan No. KP / No. Hospital yang sama telah wujud. Gunakan rekod sedia ada.");
       return;
     }
     if (!form.nama.trim()) {
@@ -146,7 +156,7 @@ export function AddPatientDialog({ open, onOpenChange }: AddPatientDialogProps) 
   };
 
   const isValid =
-    form.nama.trim().length > 0 && !kpError && !phoneError && !duplicateChecking;
+    form.nama.trim().length > 0 && !kpError && !phoneError && !duplicateChecking && !hasActiveDuplicate;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -317,7 +327,7 @@ export function AddPatientDialog({ open, onOpenChange }: AddPatientDialogProps) 
           </div>
 
           {/* Penunjuk semakan pendua sedang berjalan */}
-          {duplicateChecking && !duplicate && (
+          {duplicateChecking && duplicates.length === 0 && (
             <div
               className="flex items-center gap-2 px-1 text-xs"
               role="status"
@@ -328,8 +338,8 @@ export function AddPatientDialog({ open, onOpenChange }: AddPatientDialogProps) 
             </div>
           )}
 
-          {/* Duplicate warning */}
-          {duplicate && (
+          {/* Amaran pendua — senaraikan SEMUA padanan (#3) */}
+          {duplicates.length > 0 && (
             <div
               className="flex items-start gap-2 p-3 rounded-xl"
               style={{
@@ -341,78 +351,91 @@ export function AddPatientDialog({ open, onOpenChange }: AddPatientDialogProps) 
                 className="w-4 h-4 flex-shrink-0 mt-0.5"
                 style={{ color: "#d97706" }}
               />
-              <div className="flex-1 text-xs">
+              <div className="flex-1 text-xs space-y-3">
                 <p
                   className="font-semibold"
                   style={{ color: "#92400e" }}
                 >
-                  Pesakit dengan{" "}
-                  {duplicate.type === "kad_pengenalan"
-                    ? "No. Kad Pengenalan"
-                    : "No. Pendaftaran Hospital"}{" "}
-                  yang sama telah didaftarkan:
+                  {duplicates.length > 1
+                    ? `${duplicates.length} rekod sedia ada sepadan dengan input anda:`
+                    : `Pesakit dengan ${
+                        duplicates[0].type === "kad_pengenalan"
+                          ? "No. Kad Pengenalan"
+                          : "No. Pendaftaran Hospital"
+                      } yang sama telah didaftarkan:`}
                 </p>
-                <p style={{ color: "#a16207" }}>
-                  <strong>{duplicate.patient.nama}</strong>
-                  {duplicate.patient.nombor_kad_pengenalan && (
-                    <> · KP: {duplicate.patient.nombor_kad_pengenalan}</>
-                  )}{" "}
-                  {duplicate.primary ? (
-                    <span
-                      className="inline-block font-semibold px-2 py-0.5 rounded-full whitespace-nowrap"
-                      style={{ background: "rgba(107,114,128,0.12)", color: "#4b5563" }}
-                    >
-                      Telah digabungkan
-                    </span>
-                  ) : (
-                    duplicate.isInactive && (
-                      <span
-                        className="inline-block font-semibold px-2 py-0.5 rounded-full whitespace-nowrap"
-                        style={{ background: "rgba(220,38,38,0.10)", color: "#b91c1c" }}
+                {duplicates.map((dup) => (
+                  <div key={dup.patient.id}>
+                    <p className="font-medium" style={{ color: "#92400e" }}>
+                      {dup.type === "kad_pengenalan"
+                        ? "No. Kad Pengenalan"
+                        : "No. Pendaftaran Hospital"}{" "}
+                      sepadan:
+                    </p>
+                    <p style={{ color: "#a16207" }}>
+                      <strong>{dup.patient.nama}</strong>
+                      {dup.patient.nombor_kad_pengenalan && (
+                        <> · KP: {dup.patient.nombor_kad_pengenalan}</>
+                      )}{" "}
+                      {dup.primary ? (
+                        <span
+                          className="inline-block font-semibold px-2 py-0.5 rounded-full whitespace-nowrap"
+                          style={{ background: "rgba(107,114,128,0.12)", color: "#4b5563" }}
+                        >
+                          Telah digabungkan
+                        </span>
+                      ) : (
+                        dup.isInactive && (
+                          <span
+                            className="inline-block font-semibold px-2 py-0.5 rounded-full whitespace-nowrap"
+                            style={{ background: "rgba(220,38,38,0.10)", color: "#b91c1c" }}
+                          >
+                            Tidak aktif
+                          </span>
+                        )
+                      )}
+                    </p>
+                    {dup.primary ? (
+                      <p className="mt-1" style={{ color: "#a16207" }}>
+                        Rekod ini telah digabungkan ke{" "}
+                        <strong>{dup.primary.nama}</strong> — gunakan rekod
+                        utama tersebut.
+                      </p>
+                    ) : dup.isInactive ? (
+                      <p className="mt-1" style={{ color: "#a16207" }}>
+                        Rekod sedia ada tidak aktif dan tidak boleh diaktifkan
+                        semula — teruskan pendaftaran baharu jika perlu.
+                      </p>
+                    ) : (
+                      <p
+                        className="mt-1 font-semibold"
+                        style={{ color: "#b91c1c" }}
                       >
-                        Tidak aktif
-                      </span>
-                    )
-                  )}
-                </p>
-                {duplicate.primary ? (
-                  <p className="mt-1" style={{ color: "#a16207" }}>
-                    Rekod ini telah digabungkan ke{" "}
-                    <strong>{duplicate.primary.nama}</strong> — gunakan rekod
-                    utama tersebut.
-                  </p>
-                ) : duplicate.isInactive ? (
-                  <p className="mt-1" style={{ color: "#a16207" }}>
-                    Rekod sedia ada tidak aktif dan tidak boleh diaktifkan
-                    semula — teruskan pendaftaran baharu jika perlu.
-                  </p>
-                ) : (
-                  <p
-                    className="mt-1"
-                    style={{ color: "#a16207" }}
-                  >
-                    Anda boleh teruskan pendaftaran jika perlu.
-                  </p>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigate(
-                      `/pesakit/${duplicate.primary?.id ?? duplicate.patient.id}`
-                    );
-                    onOpenChange(false);
-                  }}
-                  className="mt-2 inline-flex items-center gap-1 text-xs font-semibold"
-                  style={{ color: "#92400e" }}
-                  title={
-                    duplicate.primary
-                      ? "Lihat rekod utama pesakit"
-                      : "Lihat butiran pesakit sedia ada"
-                  }
-                >
-                  {duplicate.primary ? "Lihat rekod utama" : "Lihat butiran pesakit"}
-                  <ExternalLink className="w-3 h-3" />
-                </button>
+                        Rekod aktif dengan pengenalan yang sama telah wujud —
+                        pendaftaran disekat. Gunakan rekod sedia ada.
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigate(
+                          `/pesakit/${dup.primary?.id ?? dup.patient.id}`
+                        );
+                        onOpenChange(false);
+                      }}
+                      className="mt-2 inline-flex items-center gap-1 text-xs font-semibold"
+                      style={{ color: "#92400e" }}
+                      title={
+                        dup.primary
+                          ? "Lihat rekod utama pesakit"
+                          : "Lihat butiran pesakit sedia ada"
+                      }
+                    >
+                      {dup.primary ? "Lihat rekod utama" : "Lihat butiran pesakit"}
+                      <ExternalLink className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
               </div>
             </div>
           )}

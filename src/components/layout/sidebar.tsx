@@ -15,6 +15,8 @@ import { useAuth } from "@/hooks/use-auth";
 import { hasPermission } from "@/lib/permissions";
 import { getInitials, cn } from "@/lib/utils";
 import type { PermissionAction } from "@/types";
+// Sumber tunggal versi aplikasi (selari LoginPage/Hak Cipta).
+import { version as appVersion } from "../../../package.json";
 
 interface NavItemConfig {
   label: string;
@@ -192,7 +194,7 @@ export function Sidebar() {
                     color: "#60a5fa",
                   }}
                 >
-                  v4
+                  v{appVersion}
                 </span>
               </div>
               <p className="text-[10px] text-white/45 leading-tight mt-0.5">

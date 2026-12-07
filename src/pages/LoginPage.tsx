@@ -12,6 +12,8 @@ import { toast } from "sonner";
 import { AuthBackground } from "@/components/auth/auth-background";
 import { RxLogo } from "@/components/auth/rx-logo";
 import { useAuth } from "@/hooks/use-auth";
+// Sumber tunggal versi aplikasi (selari CopyrightPage) — elak hanyut.
+import { version as appVersion } from "../../package.json";
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -82,7 +84,7 @@ export default function LoginPage() {
               className="text-[11px] font-bold uppercase tracking-[0.1em]"
               style={{ color: "#60a5fa" }}
             >
-              v4.0
+              v{appVersion}
             </span>
           </div>
 

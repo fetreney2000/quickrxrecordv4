@@ -77,7 +77,18 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       const next = current === "light" ? "dark" : "light";
       applyTheme(next, profile?.id);
       if (profile?.id) {
-        void supabase.from("profiles").update({ tema: next }).eq("id", profile.id);
+        // #3: kegagalan rangkaian tidak boleh menghasilkan penolakan tidak
+        // dikendalikan — keutamaan setempat telah dipakai serta-merta.
+        void supabase
+          .from("profiles")
+          .update({ tema: next })
+          .eq("id", profile.id)
+          .then(({ error }) => {
+            if (error) {
+              // eslint-disable-next-line no-console
+              console.warn("Gagal menyimpan tema:", error.message);
+            }
+          });
       }
       return next;
     });

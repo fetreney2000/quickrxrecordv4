@@ -592,7 +592,8 @@ export function useUpdatePatient(patientId: string | undefined) {
     mutationFn: async (data: Partial<Patient>) => {
       // MEDIUM-3: normalkan di titik cekik (cermin useAddPatient) supaya
       // suntingan tidak memasukkan semula varian format yang terlepas
-      // daripada semakan pendua (tiada indeks unik DB — ulangan adalah sah).
+      // daripada semakan pendua. Pendua aktif disekat (indeks unik separa
+      // 067 + pengawal di bawah).
       const norm: Partial<Patient> = { ...data };
       const rawKp = norm.nombor_kad_pengenalan;
       if (rawKp !== undefined) {
@@ -613,6 +614,51 @@ export function useUpdatePatient(patientId: string | undefined) {
         norm.nombor_telefon = (rawPhone ?? "").trim()
           ? formatPhone(rawPhone)
           : null;
+      }
+      // Dasar pendua (sambungan #9 Senarai Pesakit): suntingan juga disekat
+      // daripada mengambil KP/Hospital milik rekod aktif lain. Semak hanya
+      // medan yang sedang diubah; rekod sendiri dikecualikan.
+      const changedKp = rawKp !== undefined ? norm.nombor_kad_pengenalan : undefined;
+      const changedHosp =
+        rawHosp !== undefined ? norm.nombor_pendaftaran_hospital : undefined;
+      if (changedKp || changedHosp) {
+        const guardQueries = [];
+        if (changedKp) {
+          guardQueries.push(
+            supabase
+              .from("patients")
+              .select("id")
+              .eq("nombor_kad_pengenalan", changedKp)
+              .eq("aktif", true)
+              .is("merged_into", null)
+              .neq("id", patientId!)
+              .limit(1)
+              .maybeSingle()
+          );
+        }
+        if (changedHosp) {
+          guardQueries.push(
+            supabase
+              .from("patients")
+              .select("id")
+              .eq("nombor_pendaftaran_hospital", changedHosp)
+              .eq("aktif", true)
+              .is("merged_into", null)
+              .neq("id", patientId!)
+              .limit(1)
+              .maybeSingle()
+          );
+        }
+        const guardResults = await Promise.all(guardQueries);
+        const guardErr = guardResults.find((r) => r.error)?.error;
+        if (guardErr) {
+          // eslint-disable-next-line no-console
+          console.warn("Update-duplicate guard check failed", guardErr);
+        } else if (guardResults.some((r) => r.data)) {
+          throw new Error(
+            "No. KP / No. Pendaftaran Hospital ini telah digunakan oleh rekod aktif lain."
+          );
+        }
       }
       const { error } = await supabase
         .from("patients")

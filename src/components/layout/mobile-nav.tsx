@@ -24,9 +24,9 @@ interface NavItemConfig {
 }
 
 const MOBILE_NAV_ITEMS: NavItemConfig[] = [
-  { label: "Utama", href: "/", icon: LayoutDashboard, color: "#3b82f6" },
+  { label: "Papan Pemuka", href: "/", icon: LayoutDashboard, color: "#3b82f6" },
   {
-    label: "Pantas",
+    label: "Dispen Pantas",
     href: "/pantas",
     icon: Zap,
     color: "#f0932b",

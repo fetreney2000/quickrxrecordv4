@@ -26,7 +26,6 @@ export interface PatientUsingData {
 
 interface PatientUsingRowProps {
   data: PatientUsingData;
-  index: number;
   itemName?: string;
   itemId?: string;
 }
@@ -43,7 +42,7 @@ function monthsAgo(isoDate: string | null | undefined): number | null {
   return months;
 }
 
-function getStatus(data: PatientUsingData): {
+export function getStatus(data: PatientUsingData): {
   label: string;
   bg: string;
   fg: string;
@@ -72,7 +71,7 @@ function getStatus(data: PatientUsingData): {
   };
 }
 
-export function PatientUsingRow({ data, index, itemName, itemId }: PatientUsingRowProps) {
+export function PatientUsingRow({ data, itemName, itemId }: PatientUsingRowProps) {
   const navigate = useNavigate();
   const patient = data.patient;
   const status = getStatus(data);

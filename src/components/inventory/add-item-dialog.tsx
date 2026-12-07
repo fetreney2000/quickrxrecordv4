@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Pill, Loader2, AlertTriangle, ExternalLink } from "lucide-react";
+import { toast } from "sonner";
 import { toTitleCaseKeepAcronyms, formatNumber } from "@/lib/utils";
 import {
   useAddItem,
@@ -110,7 +111,7 @@ export function AddItemDialog({ open, onOpenChange }: AddItemDialogProps) {
   const addItem = useAddItem();
   // Semakan pendua langsung — tidak seperti pesakit, kod item MESTI unik
   // (kekangan DB), jadi padanan menyekat hantar (bukan sekadar amaran).
-  const duplicate = useItemDuplicateCheck(open ? form.kod_item : "");
+  const { duplicate, checking: duplicateChecking } = useItemDuplicateCheck(open ? form.kod_item : "");
 
   // Reset form when opened
   useEffect(() => {
@@ -140,6 +141,16 @@ export function AddItemDialog({ open, onOpenChange }: AddItemDialogProps) {
     e.preventDefault();
     if (!form.kod_item.trim() || !form.nama_item.trim()) return;
     if (kuotaInvalid) return;
+    // #8: jangan hantar semasa semakan pendua belum selesai — sebelum ini
+    // hantaran dalam tetingkap 600ms bergantung pada pengawal mutasi sahaja.
+    if (duplicateChecking) {
+      toast.error("Sedang menyemak kod pendua. Sila tunggu sebentar.");
+      return;
+    }
+    if (duplicate) {
+      toast.error(`Kod item "${duplicate.kod_item}" sudah digunakan. Sila gunakan kod yang unik.`);
+      return;
+    }
     const kuota = kuotaNum;
     addItem.mutate(
       {
@@ -168,7 +179,8 @@ export function AddItemDialog({ open, onOpenChange }: AddItemDialogProps) {
     form.kod_item.trim().length > 0 &&
     form.nama_item.trim().length > 0 &&
     !kuotaInvalid &&
-    !duplicate;
+    !duplicate &&
+    !duplicateChecking;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -220,6 +232,12 @@ export function AddItemDialog({ open, onOpenChange }: AddItemDialogProps) {
                   borderColor: duplicate ? "#dc2626" : undefined,
                 }}
               />
+              {duplicateChecking && form.kod_item.trim() && (
+                <p className="flex items-center gap-1.5 text-2xs mt-1.5" role="status" style={{ color: "var(--text-muted)" }}>
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  Menyemak kod pendua...
+                </p>
+              )}
               {duplicate && (
                 <div
                   className="flex items-start gap-2 p-2.5 rounded-xl mt-2 text-2xs"

@@ -3,27 +3,40 @@
  */
 import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, User, Phone, Mail } from "lucide-react";
+import { ArrowLeft, User, Phone, Mail, IdCard } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Breadcrumb } from "@/components/layout/breadcrumb";
-import { Shield } from "lucide-react";
 import { getTodayStrKL } from "@/lib/utils";
+// #2: versi dibaca daripada package.json (sumber tunggal) — paparan tidak
+// lagi hanyut apabila versi ditambah (cth 4.0.1).
+import { version as appVersion } from "../../package.json";
 
 export default function CopyrightPage() {
   const navigate = useNavigate();
-  const currentYear = Number(getTodayStrKL().slice(0, 4));
+  // Tahun semasa mengikut zon KL, dengan sandaran kalendar tempatan jika
+  // format berubah di masa hadapan (elak paparan "© NaN").
+  const klYear = Number(getTodayStrKL().slice(0, 4));
+  const currentYear = Number.isFinite(klYear) ? klYear : new Date().getFullYear();
+
+  // Kembali ke halaman sebelumnya; sandaran ke papan pemuka jika tiada
+  // sejarah dalam aplikasi (cth pautan dalam dibuka terus).
+  const goBack = () => {
+    if (window.history.length > 1) navigate(-1);
+    else navigate("/", { replace: true });
+  };
 
   useEffect(() => {
     document.title = "Hak Cipta — QuickRxRecord";
   }, []);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 relative">
       <Breadcrumb items={[{ label: "Hak Cipta" }]} />
 
-      {/* Background orb */}
+      {/* Background orb — absolute dalam bekas (selari halaman lain);
+          sebelum ini fixed + -z-10 yang melekat pada viewport. */}
       <div
-        className="fixed pointer-events-none -z-10"
+        className="absolute pointer-events-none"
         style={{
           width: 300,
           height: 300,
@@ -39,7 +52,7 @@ export default function CopyrightPage() {
       <div className="flex items-center gap-3">
         <button
           type="button"
-          onClick={() => navigate(-1)}
+          onClick={goBack}
          className="h-11 w-11 rounded-xl flex items-center justify-center transition-colors hover:bg-red-50"
           style={{ color: "#e11d48" }}
           aria-label="Kembali"
@@ -83,7 +96,7 @@ export default function CopyrightPage() {
                   className="text-[18px] font-bold"
                   style={{ color: "var(--text-primary)" }}
                 >
-                  QuickRxRecord v4.0
+                  QuickRxRecord v{appVersion}
                 </h2>
                 <p
                   className="text-sm font-medium mt-0.5"
@@ -99,7 +112,7 @@ export default function CopyrightPage() {
                 style={{ background: "rgba(24,119,242,0.03)" }}
               >
                 <InfoRow
-                  icon={<User className="w-3.5 h-3.5" />}
+                  icon={<IdCard className="w-3.5 h-3.5" />}
                   iconColor="#1877f2"
                   label="Nama"
                   value="Ahmad Fetre Bin Mohammad Zime"
@@ -109,12 +122,14 @@ export default function CopyrightPage() {
                   iconColor="#22c55e"
                   label="No. Telefon"
                   value="016-881 3920"
+                  href="tel:+60168813920"
                 />
                 <InfoRow
                   icon={<Mail className="w-3.5 h-3.5" />}
                   iconColor="#22c55e"
-                  label="Email"
+                  label="E-mel"
                   value="fetreney2000@gmail.com"
+                  href="mailto:fetreney2000@gmail.com"
                 />
               </div>
 
@@ -147,9 +162,11 @@ interface InfoRowProps {
   iconColor: string;
   label: string;
   value: string;
+  /** Pautan pilihan (tel:/mailto:) — nilai dipaparkan sebagai pautan. */
+  href?: string;
 }
 
-function InfoRow({ icon, iconColor, label, value }: InfoRowProps) {
+function InfoRow({ icon, iconColor, label, value, href }: InfoRowProps) {
   return (
     <div className="flex items-center gap-3">
       <div
@@ -168,12 +185,22 @@ function InfoRow({ icon, iconColor, label, value }: InfoRowProps) {
         >
           {label}
         </p>
-        <p
-               className="break-words text-sm font-semibold"
-          style={{ color: "var(--text-primary)" }}
-        >
-          {value}
-        </p>
+        {href ? (
+          <a
+            href={href}
+            className="break-words text-sm font-semibold hover:underline"
+            style={{ color: "var(--text-primary)" }}
+          >
+            {value}
+          </a>
+        ) : (
+          <p
+            className="break-words text-sm font-semibold"
+            style={{ color: "var(--text-primary)" }}
+          >
+            {value}
+          </p>
+        )}
       </div>
     </div>
   );

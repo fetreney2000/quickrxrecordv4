@@ -9,14 +9,13 @@
  */
 import { useState, useEffect, useRef } from "react";
 import { toast } from "sonner";
-import { Check, X as XIcon, Edit, Trash2, AlertTriangle, Loader2, Pencil } from "lucide-react";
+import { Check, X as XIcon, Edit, Trash2, AlertTriangle, Pencil, Package } from "lucide-react";
 import { cn, formatDate, formatNumber, getKLDayStartISO, getTodayStrKL, toDateInputValue } from "@/lib/utils";
 import { DateInput } from "@/components/ui/date-input";
 import type { ItemBatch } from "@/types";
 
 interface BatchRowProps {
   batch: ItemBatch;
-  index: number;
   canEdit: boolean;
   onConfirmAdjust: (batch: ItemBatch, newKuantiti: number) => void;
   onDispose: (batch: ItemBatch) => void;
@@ -72,7 +71,6 @@ function getStatus(batch: ItemBatch): {
 
 export function BatchRow({
   batch,
-  index,
   canEdit,
   onConfirmAdjust,
   onDispose,
@@ -185,7 +183,7 @@ export function BatchRow({
       >
         {editingInfo ? (
           <div className="flex items-center gap-1.5 min-w-0">
-            <Package2 className="w-3.5 h-3.5 flex-shrink-0" style={{ color: "#7c3aed" }} />
+            <Package className="w-3.5 h-3.5 flex-shrink-0" style={{ color: "#7c3aed" }} />
             <input
               ref={infoInputRef}
               value={draftKelompok}
@@ -203,7 +201,7 @@ export function BatchRow({
           </div>
         ) : (
           <div className="flex items-center gap-2 min-w-0">
-            <Package2 className="w-3.5 h-3.5 flex-shrink-0" style={{ color: "#7c3aed" }} />
+            <Package className="w-3.5 h-3.5 flex-shrink-0" style={{ color: "#7c3aed" }} />
             <span className="font-mono font-semibold text-sm truncate" style={{ color: "#7c3aed" }}>
               {batch.nombor_kelompok}
             </span>
@@ -384,7 +382,7 @@ export function BatchRow({
           className="w-9 h-9 rounded-[10px] flex items-center justify-center text-white flex-shrink-0"
           style={{ background: "linear-gradient(135deg, #7c3aed, #6d28d9)" }}
         >
-          <Package2 className="w-4 h-4" />
+          <Package className="w-4 h-4" />
         </div>
         <div className="flex-1 min-w-0">
           {editingInfo ? (
@@ -552,26 +550,5 @@ export function BatchRow({
         </div>
       </div>
     </>
-  );
-}
-
-// Local minimal Package2 icon since lucide doesn't export one
-function Package2({ className, style }: { className?: string; style?: React.CSSProperties }) {
-  return (
-    <svg
-      className={className}
-      style={style}
-      xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M3 9h18v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9Z" />
-      <path d="m3 9 2.45-4.9A2 2 0 0 1 7.24 3h9.52a2 2 0 0 1 1.8 1.1L21 9" />
-      <path d="M12 3v6" />
-    </svg>
   );
 }

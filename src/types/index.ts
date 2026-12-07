@@ -309,16 +309,6 @@ export type PermissionAction =
   | "manage_assignments";
 
 // ============================================================================
-// Breadcrumb / Navigation types
-// ============================================================================
-export type NavSource = "list" | "search" | "default";
-
-export interface BreadcrumbItem {
-  label: string;
-  href?: string;
-}
-
-// ============================================================================
 // Database function return types
 // ============================================================================
 

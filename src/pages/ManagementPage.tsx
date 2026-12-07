@@ -50,6 +50,10 @@ import {
   BookOpen,
   History,
   BellRing,
+  CheckCircle2,
+  XCircle,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 
 // Lookup Manager
@@ -116,13 +120,14 @@ export default function ManagementPage() {
     nama_pengguna: string;
   } | null>(null);
   const [userSearch, setUserSearch] = useState("");
+  const [showPw, setShowPw] = useState(false);
   // LOW-5: senarai pengguna kini berhalaman (20 sehalaman) dan bukannya
   // memaparkan keseluruhan jadual sekaligus.
   const USERS_PAGE_SIZE = 20;
   const [userPage, setUserPage] = useState(0);
 
   // ── Queries ───────────────────────────────────────────────────────────────
-  const { data: users = [], isLoading: usersLoading } = useQuery<Profile[]>({
+  const { data: users = [], isLoading: usersLoading, isError: usersError, refetch: refetchUsers } = useQuery<Profile[]>({
     queryKey: ["users"],
     queryFn: async () => {
       const { data, error } = await supabase
@@ -137,21 +142,24 @@ export default function ManagementPage() {
     enabled: isAdmin,
   });
 
-  const { data: resetRequests = [], isLoading: requestsLoading } =
+  const { data: resetRequests = [], isLoading: requestsLoading, isError: requestsError, refetch: refetchRequests } =
     useQuery<ResetRequestWithProfile[]>({
       queryKey: ["reset-requests"],
       queryFn: async () => {
+        // #3: had keselamatan — rekod selesai terkumpul selama-lamanya;
+        // paparkan 200 terkini (sementara menunggu tab penapis/arkib).
         const { data, error } = await supabase
           .from("password_reset_requests")
           .select("*, profiles:user_id(id, nama, nama_pengguna)")
-          .order("requested_at", { ascending: false });
+          .order("requested_at", { ascending: false })
+          .limit(200);
         if (error) throw error;
         return (data ?? []) as ResetRequestWithProfile[];
       },
       enabled: isAdmin,
     });
 
-  const { data: auditLog = [], isLoading: auditLoading } = useQuery<
+  const { data: auditLog = [], isLoading: auditLoading, isError: auditError, refetch: refetchAudit } = useQuery<
     AdminAuditRow[]
   >({
     queryKey: ["admin-audit-log"],
@@ -211,6 +219,17 @@ export default function ManagementPage() {
   const isLastActiveAdmin = (u: { id: string; peranan: string; aktif: boolean }) =>
     u.peranan === "Pentadbir" && u.aktif && activeAdminCount <= 1;
 
+  // #6: tetapkan semula borang tambah semasa dialog ditutup (batal/×) —
+  // sebelum ini nilai lapuk kekal apabila dialog dibuka semula.
+  const resetNewUser = () =>
+    setNewUser({
+      nama: "",
+      nama_pengguna: "",
+      kata_laluan: "",
+      jawatan: "",
+      peranan: "Kakitangan Farmasi",
+    });
+
   // ── Mutations ─────────────────────────────────────────────────────────────
   // Semua endpoint /api/* yang dilindungi memerlukan Bearer token sesi.
   const authHeaders = {
@@ -264,13 +283,7 @@ export default function ManagementPage() {
         });
       }
       setOpenAdd(false);
-      setNewUser({
-        nama: "",
-        nama_pengguna: "",
-        kata_laluan: "",
-        jawatan: "",
-        peranan: "Kakitangan Farmasi",
-      });
+      resetNewUser();
     },
     onError: (err: Error) => {
       toast.error(err.message);
@@ -532,6 +545,16 @@ export default function ManagementPage() {
   };
 
   const handleSaveEdit = (userId: string) => {
+    // #5: pengesahan sebaris — sebelum ini nama/nama_pengguna kosong dihantar
+    // ke mutasi dan hanya gagal di pelayan. Semak di klien dahulu.
+    if (!editData.nama?.trim()) {
+      toast.error("Nama diperlukan.");
+      return;
+    }
+    if (!editData.nama_pengguna?.trim()) {
+      toast.error("Nama pengguna log masuk diperlukan.");
+      return;
+    }
     const target = users.find((u) => u.id === userId);
     const newRole = editData.peranan;
     // Jangan benarkan penurunan peranan diri sendiri — minta pentadbir lain.
@@ -666,22 +689,29 @@ export default function ManagementPage() {
                   setUserSearch(e.target.value);
                   setUserPage(0);
                 }}
+                placeholder="Cari nama, nama pengguna, atau jawatan..."
+                aria-label="Cari pengguna"
                 className="max-w-sm"
               />
             </div>
 
             {/* Users Table */}
+            {usersError && !usersLoading && (
+              <QueryError onRetry={() => refetchUsers()} message="Gagal memuatkan senarai pengguna." />
+            )}
             {usersLoading ? (
               <div className="flex items-center justify-center py-12">
                 <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
               </div>
             ) : filteredUsers.length === 0 ? (
+              usersError ? null : (
               <div
                 className="text-center py-12 text-sm"
                 style={{ color: "var(--text-secondary)" }}
               >
                 Tiada pengguna didaftarkan.
               </div>
+              )
             ) : (
               <div className="overflow-x-auto" role="region" aria-label="Jadual pengguna — berhalaman" tabIndex={0}>
                 <table className="w-full min-w-[760px]">
@@ -771,11 +801,15 @@ export default function ManagementPage() {
         {/* TAB 2: Permintaan Reset                                            */}
         {/* ═══════════════════════════════════════════════════════════════════ */}
         <TabsContent value="reset-requests">
+          {requestsError && !requestsLoading && (
+            <QueryError onRetry={() => refetchRequests()} message="Gagal memuatkan permintaan reset." />
+          )}
           {requestsLoading ? (
             <div className="flex items-center justify-center py-12">
               <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
             </div>
           ) : resetRequests.length === 0 ? (
+            requestsError ? null : (
             <Card className="flex flex-col items-center justify-center py-12">
               <BellRing
                 className="h-12 w-12 mb-3"
@@ -785,6 +819,7 @@ export default function ManagementPage() {
                 Tiada permintaan.
               </p>
             </Card>
+            )
           ) : (
             <div className="space-y-3">
               {resetRequests.map((req) => (
@@ -888,7 +923,7 @@ export default function ManagementPage() {
                             style={{ background: "#42b72a" }}
                             className="min-h-11 text-white text-xs sm:min-h-0"
                           >
-                            <CheckCircle2Icon className="h-3.5 w-3.5 mr-1" />
+                            <CheckCircle2 className="h-3.5 w-3.5 mr-1" />
                             Sah & Reset
                           </Button>
                           <Button
@@ -905,7 +940,7 @@ export default function ManagementPage() {
                             disabled={resolveRequestMutation.isPending}
                             className="min-h-11 text-xs sm:min-h-0"
                           >
-                            <XCircleIcon className="h-3.5 w-3.5 mr-1" />
+                            <XCircle className="h-3.5 w-3.5 mr-1" />
                             Tolak
                           </Button>
                         </div>
@@ -934,11 +969,15 @@ export default function ManagementPage() {
         {/* ═══════════════════════════════════════════════════════════════════ */}
         <TabsContent value="audit">
           <Card className="overflow-hidden">
+            {auditError && !auditLoading && (
+              <QueryError onRetry={() => refetchAudit()} message="Gagal memuatkan log audit." />
+            )}
             {auditLoading ? (
               <div className="flex items-center justify-center py-12">
                 <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
               </div>
             ) : auditLog.length === 0 ? (
+              auditError ? null : (
               <div className="flex flex-col items-center justify-center py-12">
                 <History
                   className="h-10 w-10 mb-3"
@@ -949,6 +988,7 @@ export default function ManagementPage() {
                   Tindakan pentadbir akan direkodkan di sini.
                 </p>
               </div>
+              )
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
@@ -990,7 +1030,16 @@ export default function ManagementPage() {
       {/* ═══════════════════════════════════════════════════════════════════════ */}
       {/* DIALOG: Tambah Pengguna Baharu                                        */}
       {/* ═══════════════════════════════════════════════════════════════════════ */}
-      <Dialog open={openAdd} onOpenChange={setOpenAdd}>
+      <Dialog
+        open={openAdd}
+        onOpenChange={(o) => {
+          setOpenAdd(o);
+          if (!o) {
+            resetNewUser();
+            setShowPw(false);
+          }
+        }}
+      >
         <DialogContent className="max-sm:max-h-[calc(100dvh-1.5rem)]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
@@ -1034,17 +1083,30 @@ export default function ManagementPage() {
               <Label>
                 Kata Laluan <span style={{ color: "#e41e3f" }}>*</span>
               </Label>
-              <Input
-                type="password"
-                value={newUser.kata_laluan}
-                minLength={8}
-                maxLength={128}
-                autoComplete="new-password"
-                placeholder="8–128 aksara, huruf + nombor"
-                onChange={(e) =>
-                  setNewUser({ ...newUser, kata_laluan: e.target.value })
-                }
-              />
+              <div className="relative">
+                <Input
+                  type={showPw ? "text" : "password"}
+                  value={newUser.kata_laluan}
+                  minLength={8}
+                  maxLength={128}
+                  autoComplete="new-password"
+                  placeholder="8–128 aksara, huruf + nombor"
+                  onChange={(e) =>
+                    setNewUser({ ...newUser, kata_laluan: e.target.value })
+                  }
+                  className="pr-11"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPw((v) => !v)}
+                  title={showPw ? "Sembunyikan kata laluan" : "Papar kata laluan"}
+                  aria-label={showPw ? "Sembunyikan kata laluan" : "Papar kata laluan"}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  {showPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
             </div>
             <div className="space-y-2">
               <Label>Jawatan</Label>
@@ -1239,47 +1301,17 @@ export default function ManagementPage() {
   );
 }
 
-// ─── Inline Icon Aliases ──────────────────────────────────────────────────────
-function CheckCircle2Icon({ className, style }: { className?: string; style?: React.CSSProperties }) {
+// ─── QueryError Component ─────────────────────────────────────────────────────
+// #1: banner ralat + Cuba Semula — sebelum ini kegagalan pertanyaan jatuh ke
+// keadaan kosong yang mengelirukan.
+function QueryError({ onRetry, message }: { onRetry: () => void; message: string }) {
   return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      width="24"
-      height="24"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      style={style}
-    >
-      <circle cx="12" cy="12" r="10" />
-      <path d="m9 12 2 2 4-4" />
-    </svg>
-  );
-}
-
-function XCircleIcon({ className, style }: { className?: string; style?: React.CSSProperties }) {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      width="24"
-      height="24"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      style={style}
-    >
-      <circle cx="12" cy="12" r="10" />
-      <path d="m15 9-6 6" />
-      <path d="m9 9 6 6" />
-    </svg>
+    <div className="mx-4 mt-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl px-3 py-2.5" role="alert" style={{ background: "rgba(220,38,38,0.06)", border: "1px solid rgba(220,38,38,0.25)" }}>
+      <p className="text-xs font-medium" style={{ color: "#b91c1c" }}>{message} Paparan mungkin tidak lengkap.</p>
+      <Button size="sm" variant="outline" onClick={onRetry} title="Cuba semula" className="h-8 text-xs">
+        Cuba Semula
+      </Button>
+    </div>
   );
 }
 
@@ -1517,7 +1549,7 @@ function UserRow({
                           }}
                         >
                           <Edit className="h-3.5 w-3.5 mr-1" />
-                          Edit
+                          Ubah
                         </Button>
                         <Button
                           size="sm"
@@ -1551,21 +1583,24 @@ function UserRow({
                             </>
                           )}
                         </Button>
-                        {user.peranan !== "Pentadbir" && (
-                          <Button
-                             size="sm"
-                            variant="outline"
-                            className="min-h-11 sm:min-h-0"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onResetPassword();
-                            }}
-                            style={{ color: "#d97706", borderColor: "#d97706" }}
-                          >
-                            <KeyRound className="h-3.5 w-3.5 mr-1" />
-                            Reset Kata Laluan
-                          </Button>
-                        )}
+                        {/* #2: butang reset dipaparkan untuk semua peranan termasuk
+                            Pentadbir — menyembunyikannya sebelum ini tidak menambah
+                            keselamatan (pentadbir boleh menyahaktif/menukar peranan
+                            sesama sendiri) tetapi mencipta jalan mati pemulihan.
+                            Dialog pengesahan + paparan sekali sahaja dikekalkan. */}
+                        <Button
+                           size="sm"
+                          variant="outline"
+                          className="min-h-11 sm:min-h-0"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onResetPassword();
+                          }}
+                          style={{ color: "#d97706", borderColor: "#d97706" }}
+                        >
+                          <KeyRound className="h-3.5 w-3.5 mr-1" />
+                          Reset Kata Laluan
+                        </Button>
                       </div>
                     )}
                 </div>

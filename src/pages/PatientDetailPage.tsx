@@ -32,7 +32,6 @@ import { FoldableCard } from "@/components/ui/foldable-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Breadcrumb } from "@/components/layout/breadcrumb";
 import { useAuth } from "@/hooks/use-auth";
-import { useNavStore } from "@/lib/nav-store";
 import {
   formatDate,
   formatMyKad,
@@ -80,6 +79,11 @@ import {
   DeleteSupplyDialog,
 } from "@/components/patient/patient-dialogs-extra";
 import { MergeDialog } from "@/components/patient/merge-dialog";
+import {
+  useCheckDuplicate,
+  type NewPatientForm,
+  type DuplicateMatch,
+} from "@/hooks/use-patients";
 import { toast } from "sonner";
 import type { Patient } from "@/types";
 
@@ -92,7 +96,6 @@ export default function PatientDetailPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { can } = useAuth();
-  const setNavSource = useNavStore((s) => s.setNavSource);
   const canEdit = can("manage_patients");
   // #5: asingkan kebenaran mengikut domain — hari ini 3 peranan bukan-klinik
   // memegang kesemuanya (neutral tingkah laku), tetapi pemisahan masa depan
@@ -107,7 +110,6 @@ export default function PatientDetailPage() {
   const itemName = searchParams.get("item");
   const itemId = searchParams.get("itemId");
 
-  useEffect(() => { setNavSource(from === "search" ? "search" : from === "item" ? "default" : "list"); }, [from, setNavSource]);
   // #22: matchMedia menggantikan resize listener — tiada setState setiap
   // piksel; pelayar mencetus hanya apabila breakpoint berubah.
   useEffect(() => {
@@ -205,10 +207,28 @@ export default function PatientDetailPage() {
 
   const startEdit = () => { if (!patient) return; setEditData({ nama: patient.nama, nombor_kad_pengenalan: patient.nombor_kad_pengenalan, nombor_pendaftaran_hospital: patient.nombor_pendaftaran_hospital, dokumen_lain: patient.dokumen_lain, nombor_telefon: patient.nombor_telefon, alamat: patient.alamat, catatan: patient.catatan }); setEditMode(true); };
   const cancelEdit = () => { setEditMode(false); setEditData({}); };
+  // #13: semakan pendua sebaris untuk borang sunting — cermin AddPatientDialog.
+  // Rekod sendiri dikecualikan; hanya padanan REKOD LAIN dilaporkan.
+  const editDuplicateForm: NewPatientForm = {
+    nama: editData.nama ?? "",
+    nombor_kad_pengenalan: editData.nombor_kad_pengenalan ?? "",
+    nombor_pendaftaran_hospital: editData.nombor_pendaftaran_hospital ?? "",
+    dokumen_lain: editData.dokumen_lain ?? "",
+    nombor_telefon: editData.nombor_telefon ?? "",
+    alamat: editData.alamat ?? "",
+    catatan: editData.catatan ?? "",
+  };
+  const { matches: editDuplicates, checking: editDupChecking } = useCheckDuplicate(
+    editDuplicateForm,
+    id
+  );
+  const hasEditActiveDuplicate = editDuplicates.some((d) => !d.isInactive && !d.primary);
   const saveEdit = () => {
     if (!editData.nama?.trim()) { toast.error("Nama pesakit diperlukan."); return; }
     if (editKpError) { toast.error(editKpError); return; }
     if (editPhoneError) { toast.error(editPhoneError); return; }
+    if (editMode && editDupChecking) { toast.error("Sedang menyemak rekod pendua. Sila tunggu sebentar."); return; }
+    if (editMode && hasEditActiveDuplicate) { toast.error("No. KP / No. Pendaftaran Hospital ini telah digunakan oleh rekod aktif lain."); return; }
     updatePatient.mutate({ ...editData, nama: toTitleCase(editData.nama ?? ""), nombor_kad_pengenalan: formatMyKad(editData.nombor_kad_pengenalan), nombor_telefon: formatPhone(editData.nombor_telefon), nombor_pendaftaran_hospital: editData.nombor_pendaftaran_hospital?.toUpperCase(), alamat: toTitleCase(editData.alamat) } as Partial<Patient>, { onSuccess: () => { setEditMode(false); setEditData({}); } });
   };
   // #13: validasi sebaris — cermin AddPatientDialog. KP kosong atau tepat
@@ -226,7 +246,7 @@ export default function PatientDetailPage() {
     (editPhoneDigits.length < 9 || editPhoneDigits.length > 12)
       ? "No. telefon mesti 9–12 digit."
       : null;
-  const isEditValid = !!editData.nama?.trim() && !editKpError && !editPhoneError;
+  const isEditValid = !!editData.nama?.trim() && !editKpError && !editPhoneError && !editDupChecking && !hasEditActiveDuplicate;
 
   // #7: pengawal aktif semasa submit — tugasan/pesakit boleh dinyahaktifkan
   // serentak sementara dialog terbuka (butang pembuka yang tersembunyi tidak
@@ -354,7 +374,7 @@ export default function PatientDetailPage() {
 
       <div><FoldableCard title={<span className="flex items-center gap-2 min-w-0"><User className="w-4 h-4 flex-shrink-0" style={{ color: "#1877f2" }} /> <span className="truncate">Maklumat Pesakit</span></span>}
         headerExtra={canEdit && !editMode && patient.aktif ? <Button size="sm" variant="outline" onClick={startEdit} title="Edit maklumat pesakit"><Edit className="w-3.5 h-3.5" /> Edit</Button> : editMode ? <div className="flex items-center gap-2"><Button size="sm" variant="outline" onClick={cancelEdit} title="Batal edit">Batal</Button><Button size="sm" onClick={saveEdit} disabled={updatePatient.isPending || !isEditValid} title="Simpan perubahan"><Save className="w-3.5 h-3.5" /> Simpan</Button></div> : null}>
-        {editMode ? <EditForm editData={editData} setEditData={setEditData} /> : <ViewInfo patient={patient} />}
+        {editMode ? <EditForm editData={editData} setEditData={setEditData} duplicates={editDuplicates} duplicateChecking={editDupChecking} hasActiveDuplicate={hasEditActiveDuplicate} /> : <ViewInfo patient={patient} />}
       </FoldableCard></div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
@@ -449,7 +469,7 @@ function ViewInfo({ patient }: { patient: PatientWithDeactivatedBy }) {
   </div>;
 }
 
-function EditForm({ editData, setEditData }: { editData: Partial<Patient>; setEditData: (v: Partial<Patient>) => void }) {
+function EditForm({ editData, setEditData, duplicates, duplicateChecking, hasActiveDuplicate }: { editData: Partial<Patient>; setEditData: (v: Partial<Patient>) => void; duplicates: DuplicateMatch[]; duplicateChecking: boolean; hasActiveDuplicate: boolean }) {
   const kpDigits = digitsOnly(editData.nombor_kad_pengenalan);
   const kpError =
     (editData.nombor_kad_pengenalan ?? "").trim() && kpDigits.length !== 12
@@ -469,6 +489,21 @@ function EditForm({ editData, setEditData }: { editData: Partial<Patient>; setEd
       <div><Label style={labelStyle} htmlFor="edit-dokumen">Dokumen Lain</Label><Input id="edit-dokumen" value={editData.dokumen_lain ?? ""} onChange={(e) => setEditData({ ...editData, dokumen_lain: e.target.value })} style={inputBaseStyle} /></div>
       <div><Label style={labelStyle} htmlFor="edit-telefon">No. Telefon</Label><Input id="edit-telefon" value={editData.nombor_telefon ?? ""} onChange={(e) => setEditData({ ...editData, nombor_telefon: e.target.value })} onBlur={(e) => setEditData({ ...editData, nombor_telefon: formatPhone(e.target.value) })} aria-invalid={!!phoneError} style={{ ...inputBaseStyle, borderColor: phoneError ? "#dc2626" : undefined }} />{phoneError && <p className="text-2xs mt-1" style={{ color: "#dc2626" }}>{phoneError}</p>}</div>
     </div>
+    {/* #13: amaran pendua sebaris — rekod LAIN (diri sendiri dikecualikan). */}
+    {duplicateChecking && duplicates.length === 0 && (
+      <p className="text-2xs" role="status" style={{ color: "var(--text-muted)" }}>Menyemak rekod pendua...</p>
+    )}
+    {duplicates.length > 0 && (
+      <div className="rounded-xl p-2.5 space-y-1.5" role="alert" style={{ background: hasActiveDuplicate ? "rgba(220,38,38,0.06)" : "rgba(245,158,11,0.08)", border: hasActiveDuplicate ? "1px solid rgba(220,38,38,0.25)" : "1px solid rgba(245,158,11,0.25)" }}>
+        {duplicates.map((d) => (
+          <p key={d.patient.id} className="text-2xs" style={{ color: hasActiveDuplicate ? "#b91c1c" : "#92400e" }}>
+            {d.type === "kad_pengenalan" ? "No. KP" : "No. Hospital"} telah digunakan oleh rekod aktif lain: <strong>{d.patient.nama}</strong>
+            {d.primary ? <> (telah digabungkan ke <strong>{d.primary.nama}</strong>)</> : d.isInactive ? " (tidak aktif)" : ""}.
+            {hasActiveDuplicate && " Simpan disekat — gunakan rekod sedia ada."}
+          </p>
+        ))}
+      </div>
+    )}
     <div><Label style={labelStyle} htmlFor="edit-alamat">Alamat</Label><textarea id="edit-alamat" value={editData.alamat ?? ""} onChange={(e) => setEditData({ ...editData, alamat: e.target.value })} onBlur={(e) => setEditData({ ...editData, alamat: toTitleCase(e.target.value) })} className="w-full text-sm" style={{ ...inputBaseStyle, height: 70, padding: '8px 12px', fontFamily: 'inherit', resize: 'vertical' }} rows={2} /></div>
     <div><Label style={labelStyle} htmlFor="edit-catatan">Catatan</Label><textarea id="edit-catatan" value={editData.catatan ?? ""} onChange={(e) => setEditData({ ...editData, catatan: e.target.value })} className="w-full text-sm" style={{ ...inputBaseStyle, height: 70, padding: '8px 12px', fontFamily: 'inherit', resize: 'vertical' }} rows={2} /></div>
   </div>;

@@ -12,6 +12,7 @@ import { DashboardLayout } from "@/components/layout/dashboard-layout";
 import { useAuth } from "@/hooks/use-auth";
 import { hasPermission } from "@/lib/permissions";
 import { Toaster } from "sonner";
+import { ShieldAlert } from "lucide-react";
 import { ErrorBoundary } from "@/components/error-boundary";
 
 // Pages
@@ -102,7 +103,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-/** Role-required wrapper. Shows nothing if user lacks the required permission. */
+/** Role-required wrapper. Shows an explanatory denial (not a silent bounce). */
 function RequirePermission({
   permission,
   children,
@@ -112,7 +113,22 @@ function RequirePermission({
 }) {
   const { role } = useAuth();
   if (!hasPermission(role, permission)) {
-    return <Navigate to="/" replace />;
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[60vh] text-center px-6">
+        <ShieldAlert className="h-12 w-12 mb-4" style={{ color: "var(--text-secondary)" }} />
+        <h2 className="text-lg font-semibold mb-2">Akses Ditolak</h2>
+        <p className="text-sm mb-4" style={{ color: "var(--text-secondary)" }}>
+          Peranan anda tidak mempunyai kebenaran untuk halaman ini.
+        </p>
+        <Link
+          to="/"
+          className="min-h-11 inline-flex items-center px-4 rounded-xl text-sm font-semibold text-white"
+          style={{ background: "#1877f2" }}
+        >
+          Kembali ke Papan Pemuka
+        </Link>
+      </div>
+    );
   }
   return <>{children}</>;
 }

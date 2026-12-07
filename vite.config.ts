@@ -16,18 +16,25 @@ export default defineConfig({
     ...(process.env.NODE_ENV === "production" ? [] : [apiMockPlugin()]),
     VitePWA({
       registerType: "autoUpdate",
-      includeAssets: ["favicon.ico", "robots.txt", "apple-touch-icon.png"],
+      // #6: senarai aset diselaraskan dengan public/ sebenar (favicon.svg,
+      // robots.txt) — entri lama (favicon.ico, apple-touch-icon.png) tidak
+      // wujud dan senyap diabaikan.
+      includeAssets: ["favicon.svg", "robots.txt"],
       manifest: {
         name: "QuickRxRecord v4",
         short_name: "QuickRx",
         description:
-          "Sistem pengurusan inventori dan pesakit untuk klinik/farmasi - Versi 4.0",
+          "Sistem pengurusan inventori dan pesakit untuk klinik/farmasi",
         theme_color: "#18181b",
         background_color: "#f0f2f5",
         display: "standalone",
-        orientation: "portrait",
+        // #6: kunci orientasi portrait dibuang — jadual laporan/inventori
+        // memerlukan landskap pada tablet; desktop mengabaikannya.
         start_url: "/",
         scope: "/",
+        // NOTA: ikon pwa-192x192.png / pwa-512x512.png belum wujud dalam
+        // public/ — tambah fail sebenar untuk membolehkan pemasangan PWA
+        // (prompt install + percikan skrin tidak berfungsi tanpanya).
         icons: [
           {
             src: "pwa-192x192.png",

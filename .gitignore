@@ -49,5 +49,9 @@ SRQ.db3
 # Pangkalan data dump (mungkin mengandungi PHI — jangan commit)
 backups/
 
+# Eksport senarai pesakit pendua (mengandungi PHI)
+pesakit-pendua.csv
+pesakit-pendua.xlsx
+
 # Kilo plan/agent artifacts
 .kilo/
